@@ -14,4 +14,4 @@ await build({
   outfile: "dist/app.js",
 });
 await copyFile("src/index.html", "dist/index.html");
-await copyFile("src/styles.css", "dist/styles.css");
+for (const sheet of ["styles.css", "editor.css", "screens.css"]) await copyFile(`src/${sheet}`, `dist/${sheet}`);
