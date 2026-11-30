@@ -106,6 +106,7 @@ fn main() -> Result<()> {
         commands: command_receiver,
         stop: Arc::clone(&stop),
         paused: Arc::clone(&paused),
+        device: None,
     };
     let worker = thread::Builder::new()
         .name("record-audio".to_owned())
@@ -338,6 +339,9 @@ fn run_video(cli: Cli, _launched_at: Instant) -> Result<()> {
         replace: force,
         stop: Arc::clone(&stop),
         paused: Arc::clone(&paused),
+        overlay: None,
+        patches: None,
+        capture_cursor: true,
     };
     let worker = thread::Builder::new()
         .name("record-video".to_owned())
@@ -630,7 +634,7 @@ fn run_video_headless(
                 }
                 VideoEvent::Notice(message) => eprintln!("  {message}"),
                 VideoEvent::Finalizing => eprint!("  Finalizing MP4..."),
-                VideoEvent::Saved(_) => {}
+                VideoEvent::Saved(_) | VideoEvent::Levels { .. } => {}
             }
         }
         if stop.load(Ordering::Relaxed) {

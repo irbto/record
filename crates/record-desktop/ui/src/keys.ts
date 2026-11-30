@@ -6,6 +6,7 @@ export type Command =
   | "audio"
   | "video"
   | "screenshot"
+  | "screens"
   | "record"
   | "recordPause"
   | "pause"
@@ -17,12 +18,46 @@ export type Command =
   | "destination"
   | "settings"
   | "keyBinds"
-  | "toolRange"
-  | "toolVideoFade"
-  | "toolAudioFade"
-  | "toolCrop"
+  | "toolSelect"
+  | "toolTrim"
+  | "toolBlade"
+  | "split"
+  | "deleteClip"
+  | "rippleDelete"
+  | "undo"
+  | "redo"
+  | "cut"
+  | "copy"
+  | "paste"
+  | "selectAll"
+  | "insertEdit"
+  | "overwriteEdit"
+  | "appendEdit"
+  | "addMarker"
+  | "viewerToggle"
   | "frameBack"
-  | "frameForward";
+  | "frameForward"
+  | "playReverse"
+  | "playStop"
+  | "playForward"
+  | "markIn"
+  | "markOut"
+  | "goToIn"
+  | "goToOut"
+  | "clearMarks"
+  | "goToStart"
+  | "goToEnd"
+  | "previousEdit"
+  | "nextEdit"
+  | "snapping"
+  | "keyframe"
+  | "previousKeyframe"
+  | "nextKeyframe"
+  | "zoomIn"
+  | "zoomOut"
+  | "zoomFit"
+  | "zoomSelection"
+  | "zoomToggle";
 
 /** Every command, in the order of the Key binds dialog. */
 export const commands: { id: Command; label: string; keys: string; group: "Window" | "Recording" | "Editor" }[] = [
@@ -30,6 +65,7 @@ export const commands: { id: Command; label: string; keys: string; group: "Windo
   { id: "audio", label: "System audio", keys: "Ctrl+1", group: "Window" },
   { id: "video", label: "Screen capture", keys: "Ctrl+2", group: "Window" },
   { id: "screenshot", label: "Screenshot", keys: "Ctrl+3", group: "Window" },
+  { id: "screens", label: "Screens menu", keys: "Ctrl+Space", group: "Window" },
   { id: "activity", label: "Activity", keys: "Ctrl+J", group: "Window" },
   { id: "openFolder", label: "Open folder", keys: "Ctrl+O", group: "Window" },
   { id: "destination", label: "Destination", keys: "Ctrl+D", group: "Window" },
@@ -41,12 +77,46 @@ export const commands: { id: Command; label: string; keys: string; group: "Windo
   { id: "clip", label: "Clip", keys: "Ctrl+K", group: "Recording" },
   { id: "stop", label: "Save and stop", keys: "Ctrl+S", group: "Recording" },
   { id: "discard", label: "Discard", keys: "Ctrl+Delete", group: "Recording" },
-  { id: "toolRange", label: "Range tool", keys: "T", group: "Editor" },
-  { id: "toolVideoFade", label: "Video fade tool", keys: "V", group: "Editor" },
-  { id: "toolAudioFade", label: "Audio fade tool", keys: "A", group: "Editor" },
-  { id: "toolCrop", label: "Crop tool", keys: "C", group: "Editor" },
+  { id: "toolSelect", label: "Selection tool", keys: "A", group: "Editor" },
+  { id: "toolTrim", label: "Trim tool: ripple, roll, slip", keys: "T", group: "Editor" },
+  { id: "toolBlade", label: "Blade tool", keys: "B", group: "Editor" },
+  { id: "split", label: "Split at playhead", keys: "Ctrl+B", group: "Editor" },
+  { id: "deleteClip", label: "Delete clips, leave the gap", keys: "Delete", group: "Editor" },
+  { id: "rippleDelete", label: "Ripple delete: close the gap", keys: "Backspace", group: "Editor" },
+  { id: "undo", label: "Undo", keys: "Ctrl+Z", group: "Editor" },
+  { id: "redo", label: "Redo", keys: "Ctrl+Y", group: "Editor" },
+  { id: "cut", label: "Cut clips", keys: "Ctrl+X", group: "Editor" },
+  { id: "copy", label: "Copy clips", keys: "Ctrl+C", group: "Editor" },
+  { id: "paste", label: "Paste at playhead", keys: "Ctrl+V", group: "Editor" },
+  { id: "selectAll", label: "Select all clips", keys: "Ctrl+A", group: "Editor" },
+  { id: "insertEdit", label: "Insert at playhead", keys: "F9", group: "Editor" },
+  { id: "overwriteEdit", label: "Overwrite at playhead", keys: "F10", group: "Editor" },
+  { id: "appendEdit", label: "Append to the end", keys: "Shift+F12", group: "Editor" },
+  { id: "addMarker", label: "Add marker", keys: "M", group: "Editor" },
+  { id: "viewerToggle", label: "Source or timeline viewer", keys: "Q", group: "Editor" },
   { id: "frameBack", label: "Frame back", keys: "Left", group: "Editor" },
   { id: "frameForward", label: "Frame forward", keys: "Right", group: "Editor" },
+  { id: "playReverse", label: "Play reverse, faster", keys: "J", group: "Editor" },
+  { id: "playStop", label: "Stop", keys: "K", group: "Editor" },
+  { id: "playForward", label: "Play forward, faster", keys: "L", group: "Editor" },
+  { id: "markIn", label: "Mark in", keys: "I", group: "Editor" },
+  { id: "markOut", label: "Mark out", keys: "O", group: "Editor" },
+  { id: "goToIn", label: "Go to in", keys: "Shift+I", group: "Editor" },
+  { id: "goToOut", label: "Go to out", keys: "Shift+O", group: "Editor" },
+  { id: "clearMarks", label: "Clear in and out", keys: "Alt+X", group: "Editor" },
+  { id: "goToStart", label: "Go to start", keys: "Home", group: "Editor" },
+  { id: "goToEnd", label: "Go to end", keys: "End", group: "Editor" },
+  { id: "previousEdit", label: "Previous edit point", keys: "Up", group: "Editor" },
+  { id: "nextEdit", label: "Next edit point", keys: "Down", group: "Editor" },
+  { id: "snapping", label: "Snapping", keys: "N", group: "Editor" },
+  { id: "keyframe", label: "Add or remove keyframe", keys: "Shift+K", group: "Editor" },
+  { id: "previousKeyframe", label: "Previous keyframe", keys: "[", group: "Editor" },
+  { id: "nextKeyframe", label: "Next keyframe", keys: "]", group: "Editor" },
+  { id: "zoomIn", label: "Zoom in timeline", keys: "=", group: "Editor" },
+  { id: "zoomOut", label: "Zoom out timeline", keys: "-", group: "Editor" },
+  { id: "zoomFit", label: "Fit timeline", keys: "Shift+Z", group: "Editor" },
+  { id: "zoomSelection", label: "Fit the selected clips", keys: "Alt+F", group: "Editor" },
+  { id: "zoomToggle", label: "Zoom toggle: the whole project, and back", keys: "Z", group: "Editor" },
 ];
 
 const named: Record<string, string> = {

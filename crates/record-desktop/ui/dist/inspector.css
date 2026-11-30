@@ -1,0 +1,89 @@
+/* Video editor inspector: pages as tabs at the top, and sections that open
+   and close in place, as on the inspector of a finishing suite. Groups are
+   set apart by a shaded head, not by borders. Every control is exactly as
+   large as the part that takes the click. */
+
+/* The pane spans every row of the dock, so Save stays at the foot. */
+#video .dock-pane[data-pane="inspector"] { grid-row: 1 / -1; padding: 14px 0 0; }
+#video #editor-fields { display: block; padding: 0 0 8px; font-size: 12px; line-height: 1.3; }
+
+/* Pages. */
+#editor-fields .ip-tabs { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; padding: 0 8px 6px; background: var(--ground); }
+#editor-fields .ip-tab { flex: 1 1 0; height: 22px; display: grid; place-items: center; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted); border-radius: 3px; }
+#editor-fields .ip-tab:hover { color: var(--text); background: var(--hover); }
+#editor-fields .ip-tab:active { background: var(--press); }
+#editor-fields .ip-tab[aria-selected="true"] { color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+#editor-fields .ip-page { display: grid; gap: 2px; padding: 0 6px; }
+#editor-fields .ip-sec + .ip-sec { margin: 0; padding: 0; border: 0; }
+
+/* Sections: a shaded head that opens it, with a summary while it is closed. */
+#editor-fields .ip-head { display: flex; align-items: center; gap: 1px; height: 24px; padding-right: 2px; background: var(--hover); border-radius: 3px; }
+#editor-fields .ip-sec.open .ip-head { border-radius: 3px 3px 0 0; }
+#editor-fields .ip-fold { flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text); border-radius: 3px; }
+#editor-fields .ip-fold:hover { background: var(--row); }
+#editor-fields .ip-caret { display: grid; place-items: center; width: 10px; flex: none; color: var(--muted); }
+#editor-fields .ip-caret svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.12s; }
+#editor-fields .ip-sec.open .ip-caret svg { transform: rotate(90deg); }
+#editor-fields .ip-title { flex: none; }
+#editor-fields .ip-sec.active .ip-title { color: var(--tone); }
+#editor-fields .ip-sum { flex: 1 1 0; min-width: 0; text-align: right; font-weight: 400; text-transform: none; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#editor-fields .ip-sec.open .ip-sum { visibility: hidden; }
+#video #editor-fields .ip-head .ic { width: 22px; height: 20px; border-radius: 3px; }
+#video #editor-fields .ip-head .ic svg { width: 13px; height: 13px; }
+#editor-fields .ip-content { display: grid; gap: 2px; padding: 5px 6px 7px; background: rgb(21 27 38 / 0.45); border-radius: 0 0 3px 3px; }
+
+/* Rows: label, slider, number, keyframe controls. Every row shares the
+   columns, so values line up down the whole page. */
+#editor-fields .ip-row { display: grid; grid-template-columns: 7ch minmax(24px, 1fr) 8ch 54px; align-items: center; gap: 0 6px; height: 22px; }
+#editor-fields .ip-label { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#editor-fields .ip-label.scrub { cursor: ew-resize; }
+#editor-fields .ip-label.scrub:hover { color: var(--text); }
+#editor-fields .ip-label.scrub.held { color: var(--cyan); }
+#editor-fields .ip-row.sel .ip-label { color: var(--tone); }
+
+#editor-fields .ip-slider { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; margin: 0; background: transparent; cursor: pointer; }
+#editor-fields .ip-slider::-webkit-slider-runnable-track { height: 2px; background: var(--line); border-radius: 1px; }
+#editor-fields .ip-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; margin-top: -4px; border-radius: 50%; background: var(--muted); border: 0; }
+#editor-fields .ip-slider:enabled:hover::-webkit-slider-thumb, #editor-fields .ip-slider:active::-webkit-slider-thumb { background: var(--text); }
+#editor-fields .ip-slider::-moz-range-track { height: 2px; background: var(--line); border-radius: 1px; }
+#editor-fields .ip-slider::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); border: 0; }
+#editor-fields .ip-slider:disabled { cursor: default; opacity: 0.45; }
+
+#editor-fields .ip-num { display: flex; align-items: center; height: 20px; min-width: 0; padding-right: 5px; background: #111620; border-radius: 3px; cursor: text; }
+#editor-fields .ip-num:focus-within { background: #172030; }
+#video #editor-fields input.ip-input { flex: 1 1 0; width: 100%; min-width: 0; height: 20px; padding: 0 2px 0 5px; font-size: 11.5px; text-align: right; background: none; border: 0; border-radius: 3px; }
+#video #editor-fields input.ip-input:disabled { color: var(--disabled); }
+#editor-fields .ip-unit { flex: none; width: 2ch; font-size: 10.5px; color: var(--muted); }
+
+/* Keyframes: previous, the diamond, next. The diamond is dim with no
+   keyframes, hollow with keyframes elsewhere, filled with one here. */
+#editor-fields .ip-keys { display: flex; justify-content: flex-end; }
+#video #editor-fields .ip-keys .ic { width: 18px; height: 20px; border-radius: 3px; }
+#video #editor-fields .ip-keys .ic svg { width: 12px; height: 12px; }
+#video #editor-fields .ip-kf { color: #566175; }
+#video #editor-fields .ip-kf svg { fill: none; stroke: currentColor; stroke-width: 1.4; }
+#video #editor-fields .ip-kf.some { color: var(--text); }
+#video #editor-fields .ip-kf.on { color: var(--tone); }
+#video #editor-fields .ip-kf.on svg { fill: currentColor; }
+#video #editor-fields .ip-kf[aria-pressed="true"] { background: none; box-shadow: none; }
+#video #editor-fields .ip-kf:enabled:hover { background: var(--row); }
+
+/* Read-only values, the aspect chips, and notes. */
+#editor-fields .ip-read { grid-template-columns: 7ch minmax(0, 1fr); }
+#editor-fields .ip-value { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; }
+#editor-fields .ip-wide { grid-template-columns: 7ch minmax(0, 1fr); height: auto; min-height: 22px; align-items: start; padding: 1px 0 3px; }
+#editor-fields .ip-wide > .ip-label { line-height: 20px; }
+#editor-fields .ip-chips { display: flex; flex-wrap: wrap; gap: 2px; }
+#editor-fields .ip-chip { height: 20px; padding: 0 6px; font-size: 11px; color: var(--muted); background: #111620; border-radius: 3px; }
+#editor-fields .ip-chip:enabled:hover { color: var(--text); background: var(--row); }
+#editor-fields .ip-chip[aria-pressed="true"] { color: var(--purple); background: color-mix(in srgb, var(--purple) 16%, transparent); font-weight: 700; }
+#editor-fields .ip-chip:disabled { color: var(--disabled); cursor: default; }
+#editor-fields .ip-note { margin: 1px 0 0; font-size: 10.5px; line-height: 1.35; color: var(--muted); opacity: 0.85; }
+
+#editor-fields .ip-progress { position: relative; height: 16px; margin-top: 4px; background: #111620; border-radius: 3px; overflow: hidden; }
+#editor-fields .ip-progress i { position: absolute; inset: 0 auto 0 0; background: rgb(65 214 224 / 0.3); transition: width 0.12s linear; }
+#editor-fields .ip-progress span { position: relative; display: block; text-align: center; font-size: 11px; line-height: 16px; }
+
+/* Save, Reset, Close under the pages. */
+#video .dock-pane[data-pane="inspector"] > .actions { justify-content: flex-end; gap: 6px; padding: 6px 8px; background: rgb(255 255 255 / 0.025); box-shadow: 0 -6px 12px -10px rgb(0 0 0 / 0.6); }
+#video .dock-pane[data-pane="inspector"] > .actions .button { min-height: 24px; padding: 0 10px; font-size: 12px; border-width: 1px; border-radius: 4px; }

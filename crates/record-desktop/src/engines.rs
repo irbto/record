@@ -17,10 +17,16 @@ use std::{
 
 use crossbeam_channel::{Receiver, unbounded};
 use record_core::{
-    audio::{self, AudioCommand, AudioEvent, RecordConfig, SavedFile},
+    audio::{
+        self, AudioCommand, AudioEvent, MixLive, RecordConfig, SavedFile,
+        mixer::{MixPlan, TrackFile},
+    },
     session::{DEFAULT_SEGMENT_DURATION, OutputTarget},
     spectrum::Spectrum,
-    video::{self, CropRect, FitMode, VideoConfig, VideoEvent, VideoSource, VideoSummary},
+    video::{
+        self, CropRect, FitMode, OverlayPatches, VideoConfig, VideoEvent, VideoOverlay,
+        VideoSource, VideoSummary,
+    },
 };
 
 use crate::payload::{Mode, SoundUpdate, VideoUpdate, extent, file_name, spectrum_bands};
@@ -45,8 +51,47 @@ pub struct Control {
     pub paused: Arc<AtomicBool>,
 }
 
+/// What the interface sets up for the next video recordings: the picture
+/// burned over the recorded area and the H.264 bit rate.
+#[derive(Clone, Debug)]
+pub struct VideoScene {
+    /// Picture drawn over the recorded area, or none.
+    pub overlay: Option<Arc<VideoOverlay>>,
+    /// Live patch slots that `update_video_overlay` fills while the
+    /// recording runs, or none when the scene has no live layers.
+    pub patches: Option<Arc<OverlayPatches>>,
+    /// H.264 bit rate in bits per second.
+    pub bitrate: u32,
+    /// Draws the mouse pointer into the recording. On by default.
+    pub capture_cursor: bool,
+}
+
+impl Default for VideoScene {
+    fn default() -> Self {
+        Self {
+            overlay: None,
+            patches: None,
+            bitrate: VIDEO_BITRATE,
+            capture_cursor: true,
+        }
+    }
+}
+
 /// Receives the updates of one recording.
 pub type Report<U> = Arc<dyn Fn(U) + Send + Sync>;
+
+/// The audio mix of one recording and where its own-track files go.
+pub struct RecordingMix {
+    /// The sources.
+    pub plan: MixPlan,
+    /// Live levels and meters.
+    pub live: MixLive,
+    /// Receives the own-track files and their sample rate before `Stopped`.
+    pub tracks: TrackSink,
+}
+
+/// Receives the own-track files of a recording and their sample rate.
+pub type TrackSink = Arc<dyn Fn(&[TrackFile], u32) + Send + Sync>;
 
 /// Returns the folder that receives the recordings of one mode.
 #[must_use]
@@ -85,9 +130,13 @@ fn outcome(result: Result<PathBuf, String>) -> (Option<String>, Option<String>, 
 ///
 /// The recording writes numbered parts into `directory`. A clip request on
 /// `commands` closes the current part under a name, and `saved` receives
-/// each finished file. The last update is always `Stopped`.
+/// each finished file. `device` is the endpoint id to record from; `None`
+/// records what the default playback device plays. The last update is
+/// always `Stopped`.
 pub fn start_sound(
     directory: PathBuf,
+    device: Option<String>,
+    mix: Option<RecordingMix>,
     control: &Control,
     commands: Receiver<AudioCommand>,
     saved: Arc<dyn Fn(SavedFile) + Send + Sync>,
@@ -159,10 +208,18 @@ pub fn start_sound(
                 commands,
                 stop: control.stop,
                 paused: control.paused,
+                device,
             };
-            let result = audio::record(config, &events)
-                .map(|summary| summary.output)
-                .map_err(|error| format!("{error:#}"));
+            let result = match mix {
+                Some(mix) => {
+                    audio::record_mix(config, &mix.plan, mix.live, &events).map(|recorded| {
+                        (mix.tracks)(&recorded.tracks, recorded.summary.sample_rate);
+                        recorded.summary.output
+                    })
+                }
+                None => audio::record(config, &events).map(|summary| summary.output),
+            }
+            .map_err(|error| format!("{error:#}"));
             drop(events);
             let _ = translator.join();
             let (file, path, error) = outcome(result);
@@ -187,12 +244,16 @@ pub fn start_sound(
 ///
 /// `crop` selects a part of the monitor in its own pixels. The default value
 /// records the whole monitor. `saved` receives the encoding of the finished
-/// file. The last update is always `Stopped`.
+/// file. `scene` brings the overlay and the bit rate. The last update is
+/// always `Stopped`.
+#[allow(clippy::too_many_arguments)]
 pub fn start_video(
     output: PathBuf,
     monitor: u32,
     crop: CropRect,
     fps: u32,
+    scene: VideoScene,
+    mix: Option<RecordingMix>,
     control: &Control,
     saved: Arc<dyn Fn(&VideoSummary) + Send + Sync>,
     report: Report<VideoUpdate>,
@@ -213,6 +274,15 @@ pub fn start_video(
                         } => VideoUpdate::Started { width, height, fps },
                         VideoEvent::Finalizing => VideoUpdate::Finalizing,
                         VideoEvent::Notice(text) => VideoUpdate::Notice { text },
+                        VideoEvent::Levels {
+                            left,
+                            right,
+                            seconds,
+                        } => VideoUpdate::Block {
+                            left,
+                            right,
+                            seconds,
+                        },
                         VideoEvent::Saved(_) => continue,
                     };
                     translated(update);
@@ -225,7 +295,7 @@ pub fn start_video(
                     fit: FitMode::default(),
                     canvas_width: 0,
                     canvas_height: 0,
-                    video_bitrate: VIDEO_BITRATE,
+                    video_bitrate: scene.bitrate,
                     audio_bitrate: VIDEO_AUDIO_BITRATE,
                     fps,
                     duration: None,
@@ -233,10 +303,24 @@ pub fn start_video(
                     replace: false,
                     stop: control.stop,
                     paused: control.paused,
+                    overlay: scene.overlay,
+                    patches: scene.patches,
+                    capture_cursor: scene.capture_cursor,
                 };
                 // The interface draws its own preview of the monitor, so the
                 // recorder sends none.
-                video::record_video(config, &events, None)
+                let recorded = match mix {
+                    Some(mix) => {
+                        video::record_video_mixed(config, (mix.plan, mix.live), &events, None).map(
+                            |(summary, tracks)| {
+                                (mix.tracks)(&tracks, summary.sample_rate);
+                                summary
+                            },
+                        )
+                    }
+                    None => video::record_video(config, &events, None),
+                };
+                recorded
                     .map(|summary| {
                         saved(&summary);
                         summary.output

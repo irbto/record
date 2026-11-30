@@ -5,6 +5,10 @@
 //! control commands in the other direction. This split keeps rendering work
 //! away from the real-time capture loop.
 
+/// Mixing several sources with live levels, meters, and own tracks.
+pub mod mixer;
+#[cfg(windows)]
+mod sources;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -15,9 +19,14 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::session::OutputTarget;
 
 #[cfg(windows)]
+pub use sources::{
+    MixOptions, MixRunner, NoticeSink, PROCESS_LOOPBACK_BUILD, check_app_capture, list_apps,
+    os_build,
+};
+#[cfg(windows)]
 pub(crate) use windows::trim_pcm_clip;
 #[cfg(windows)]
-pub use windows::{check_support, record};
+pub use windows::{check_support, list_devices, record, record_mix};
 
 /// Contains all settings and shared controls for one recording process.
 #[derive(Clone, Debug)]
@@ -34,6 +43,35 @@ pub struct RecordConfig {
     pub stop: Arc<AtomicBool>,
     /// Becomes true while capture packets must be omitted.
     pub paused: Arc<AtomicBool>,
+    /// Endpoint id of the device to record from. `None` records what the
+    /// default playback device plays (loopback).
+    pub device: Option<String>,
+}
+
+/// Whether an audio device plays sound or takes it in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeviceKind {
+    /// A playback device. The recorder captures what it plays (loopback).
+    Output,
+    /// A microphone or line input. The recorder captures what it hears.
+    Input,
+}
+
+/// One active audio endpoint the recorder can take sound from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AudioDevice {
+    /// The Windows endpoint id, stable across runs.
+    pub id: String,
+    /// The friendly name that Windows shows.
+    pub name: String,
+    /// Whether the device plays or takes in sound.
+    pub kind: DeviceKind,
+    /// Reports whether the device is the default of its kind.
+    pub is_default: bool,
+    /// Channels of the shared mix format, 0 when unknown.
+    pub channels: u16,
+    /// Sample rate of the shared mix format, 0 when unknown.
+    pub sample_rate: u32,
 }
 
 /// A low-frequency command from the interface to the audio thread.
@@ -167,12 +205,54 @@ impl RecordingSummary {
 /// Sends capture events without giving the backend access to the receiver.
 pub type EventSender = Sender<AudioEvent>;
 
+/// What a mixed recording wrote: the main mix and each own track.
+#[derive(Clone, Debug)]
+pub struct MixedRecording {
+    /// The main mix, as a plain recording writes it.
+    pub summary: RecordingSummary,
+    /// One WAV file for each source that asked for its own track.
+    pub tracks: Vec<mixer::TrackFile>,
+}
+
+/// Live parts of a mix that the interface keeps: levels and meters.
+#[derive(Clone)]
+pub struct MixLive {
+    /// Gain, mute, solo, and pan that change while recording.
+    pub controls: mixer::MixControls,
+    /// Receives meters about 30 times each second.
+    pub meters: Option<mixer::MeterSink>,
+}
+
+/// Lists no programs on platforms without a capture backend.
+#[cfg(not(windows))]
+pub fn list_apps() -> anyhow::Result<Vec<mixer::AudioApp>> {
+    Ok(Vec::new())
+}
+
+/// Returns the platform support error.
+#[cfg(not(windows))]
+pub fn record_mix(
+    _config: RecordConfig,
+    _plan: &mixer::MixPlan,
+    _live: MixLive,
+    _events: &EventSender,
+) -> anyhow::Result<MixedRecording> {
+    check_support()?;
+    unreachable!()
+}
+
 /// Returns an error on platforms that do not have a capture backend yet.
 #[cfg(not(windows))]
 pub fn check_support() -> anyhow::Result<()> {
     anyhow::bail!(
         "record currently captures system audio on Windows 10/11 only; Linux and macOS backends are planned"
     )
+}
+
+/// Lists no devices on platforms without a capture backend.
+#[cfg(not(windows))]
+pub fn list_devices() -> anyhow::Result<Vec<AudioDevice>> {
+    Ok(Vec::new())
 }
 
 /// Returns the platform support error without creating an output file.

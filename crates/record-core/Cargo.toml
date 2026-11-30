@@ -18,6 +18,9 @@ image = { version = "0.25.6", default-features = false, features = [
     "tiff",
     "webp",
 ] }
+rayon = "1.11"
+realfft = "3.5.1"
+rubato = "5.1.0"
 rustfft = "6.4.1"
 
 [target.'cfg(windows)'.dependencies]
@@ -40,6 +43,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_SystemInformation",
@@ -49,6 +53,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62.2"

@@ -365,6 +365,10 @@ struct Launch {
     fps: u32,
     /// Seconds to wait before capture.
     countdown: u32,
+    /// The chosen mixer sources, or none for the whole mix.
+    only: Option<record_core::audio::mixer::MixPlan>,
+    /// Draws the mouse pointer into a video.
+    capture_cursor: bool,
 }
 
 impl Launch {
@@ -404,6 +408,9 @@ impl Launch {
         let app = self.app;
         let (clips, clip_requests) = crossbeam_channel::bounded(8);
         app.state::<EditState>().begin_audio(clips);
+        // The device the interface chose last applies when capture starts.
+        let device = lock(&app.state::<AppState>().audio_device).clone();
+        let mix = crate::mixer::recording_mix_with(&app, "audio", self.only);
         let saved = {
             let app = app.clone();
             Arc::new(move |file| audio_saved(&app, file))
@@ -416,12 +423,24 @@ impl Launch {
                 let _ = app.emit(SOUND_EVENT, update);
             }
         });
-        start_sound(self.output, &self.control, clip_requests, saved, report);
+        start_sound(
+            self.output,
+            device,
+            Some(mix),
+            &self.control,
+            clip_requests,
+            saved,
+            report,
+        );
     }
 
     /// Starts the video engine.
     fn video(self) {
         let app = self.app;
+        // The scene the interface set last applies when capture starts.
+        let mut scene = lock(&app.state::<AppState>().video_scene).clone();
+        scene.capture_cursor = self.capture_cursor;
+        let mix = crate::mixer::recording_mix_with(&app, "video", self.only);
         let saved = {
             let app = app.clone();
             Arc::new(move |summary: &_| app.state::<EditState>().remember_video(summary))
@@ -439,6 +458,8 @@ impl Launch {
             self.shot.monitor,
             self.shot.crop,
             self.fps,
+            scene,
+            Some(mix),
             &self.control,
             saved,
             report,
@@ -457,6 +478,22 @@ pub fn begin(
     target: CaptureTarget,
     fps: Option<u32>,
 ) -> Result<String, String> {
+    begin_with(app, mode, target, fps, None, true)
+}
+
+/// As [`begin`], taking only the mixer sources with these ids. A missing or
+/// empty list takes the whole mix; an unknown id fails before anything starts.
+/// The stored mix does not change. `capture_cursor` draws the mouse pointer
+/// into a video.
+pub fn begin_with(
+    app: &AppHandle,
+    mode: Mode,
+    target: CaptureTarget,
+    fps: Option<u32>,
+    sources: Option<&[String]>,
+    capture_cursor: bool,
+) -> Result<String, String> {
+    let only = crate::mixer::chosen_plan(app, sources)?;
     let state = app.state::<AppState>();
     if mode == Mode::Screenshot {
         return Err("A screenshot is not a recording".to_owned());
@@ -526,6 +563,8 @@ pub fn begin(
         shot,
         fps: fps.unwrap_or(DEFAULT_FPS).clamp(1, 240),
         countdown,
+        only,
+        capture_cursor,
     };
     let spawned = thread::Builder::new()
         .name("recording-start".to_owned())
@@ -674,12 +713,14 @@ pub fn start_recording(
     monitor: Option<u32>,
     fps: Option<u32>,
     region: Option<Region>,
+    sources: Option<Vec<String>>,
+    capture_cursor: Option<bool>,
 ) -> Result<String, String> {
     let target = match region.filter(|_| mode == Mode::Video) {
         Some(region) => CaptureTarget::Region(desktop_rect(region)?),
         None => CaptureTarget::Monitor(monitor.unwrap_or(0)),
     };
-    begin(&app, mode, target, fps)
+    begin_with(&app, mode, target, fps, sources.as_deref(), capture_cursor.unwrap_or(true))
 }
 
 /// Asks the recording of one mode to save its file.

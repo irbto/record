@@ -4,12 +4,19 @@
 import { desktopBridge } from "./bridge";
 import { demoBridge } from "./demo";
 import * as draw from "./draw";
-import { closeVideoEditor, openClipEditor, openVideoEditor, setupEditors, showVideoEditor, videoEditorInfo, videoEditorOpen } from "./edit";
-import { forgetThumbnail, forgetThumbnails, kindOf, renderBrowser, renderTools, stamp, views, type Action, type Item, type View } from "./files";
+import { openClipEditor, setupEditors } from "./edit";
+import { importMedia, liveViewer, mediaRemoved, paintTake, projectActions, projectFacts, projectLine, renderVideoEditor, setMediaQuery, setupVideoEditor, startVideoEditor, takeCancelled, takeFinished, takeStarting, videoMenu, videoMenuNames } from "./video-editor";
+import { ago, extension, fileIcons, forgetThumbnail, forgetThumbnails, kindOf, renderBrowser, renderTools, size, stamp, views, type Action, type BrowserOptions, type Item, type View } from "./files";
 import { dotIcons, lineIcons } from "./icons";
+import { openImageEditor } from "./image-editor";
+import { importIntoWorkspace, openInWorkspace, setupWorkspace, showWorkspace, workspaceMenu, workspaceMenuList, workspaceMeter, workspaceSound } from "./audio-workspace";
+import { mixerPanel, mixSourceCount, onMixChange, setupMixer } from "./audio-mixer";
 import { bind, changedBinds, commandFor, commands, comboOf, keysOf, sameKeys, setBinds, type Command } from "./keys";
-import { closeMenus, setupMenus, type MenuEntry } from "./menu";
-import type { CaptureKind, FileEntry, Flag, HotkeyId, HotkeyInfo, Mode, Monitor, Recorder, Region, Route, Save, Setting, ShotUpdate, Snapshot, SoundUpdate, Stopped, VideoUpdate } from "./types";
+import { paintLive, previewBox, renderLiveSide, sceneForRecording, setupLive } from "./live";
+import { captureCursor } from "./vsourceopts";
+import { closeMenus, refreshMenus, setupMenus, type MenuEntry } from "./menu";
+import { closeNav, navOpen, renderNav, setupNav, toggleNav, type OpenHow } from "./nav";
+import type { CaptureKind, FileEntry, Flag, HotkeyId, HotkeyInfo, Mode, Monitor, Recorder, Region, Route, Save, Setting, ShotUpdate, Snapshot, SoundUpdate, Stopped, VideoUpdate, WindowView } from "./types";
 
 const bridge = desktopBridge() ?? demoBridge();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -30,20 +37,35 @@ interface Rec {
   countdown: number;
   /** The user asked to discard this recording. */
   discarding: boolean;
+  /** The time of day the recording started, in ms since the epoch. 0 before the start. */
+  startedAt: number;
 }
-const idleRec = (): Rec => ({ phase: "idle", facts: "", file: "", seconds: 0, since: 0, banked: 0, countdown: 0, discarding: false });
+const idleRec = (): Rec => ({ phase: "idle", facts: "", file: "", seconds: 0, since: 0, banked: 0, countdown: 0, discarding: false, startedAt: 0 });
 
-type Browser = "recent" | "audio" | "video";
+type Browser = "recent" | "audio" | "video" | "screenshot";
 
 /** What the interface stores through `ui_settings`. */
 interface Ui {
   startAudioAtOnce: boolean;
   startVideoAtOnce: boolean;
   thumbnails: boolean;
+  /** A new screenshot opens in the image editor. */
+  editAfterCapture: boolean;
+  /** Home opens audio, video, and screenshots in windows of their own. */
+  screenWindows: boolean;
   views: Record<Browser, View>;
   binds: Partial<Record<Command, string>>;
 }
-const defaultUi = (): Ui => ({ startAudioAtOnce: false, startVideoAtOnce: false, thumbnails: false, views: { recent: "details", audio: "list", video: "list" }, binds: {} });
+const defaultUi = (): Ui => ({ startAudioAtOnce: false, startVideoAtOnce: false, thumbnails: false, editAfterCapture: false, screenWindows: true, views: { recent: "list", audio: "list", video: "list", screenshot: "list" }, binds: {} });
+
+/** What a capture of this run told about its file: the size of the picture, the link, the HDR level. */
+interface ShotMeta {
+  width: number;
+  height: number;
+  url: string | null;
+  hdrNits: number | null;
+  copied: boolean;
+}
 
 const app = {
   route: "home" as Route,
@@ -52,7 +74,20 @@ const app = {
   files: { audio: [], video: [], screenshot: [] } as Record<Mode, FileEntry[]>,
   rec: { audio: idleRec(), video: idleRec() } as Record<Recorder, Rec>,
   video: { monitor: 0, fps: 60, region: null as Region | null, useRegion: false, picture: null as ImageBitmap | null, polling: false, problem: "" },
-  shots: { busy: false, picked: 0, bitmap: null as ImageBitmap | null, shown: "" },
+  shots: {
+    busy: false,
+    /** The path of the selected screenshot. `null` selects the newest. */
+    picked: null as string | null,
+    bitmap: null as ImageBitmap | null,
+    shown: "",
+    /** The newest capture, until its arrival has been shown. */
+    fresh: "",
+    meta: new Map<string, ShotMeta>(),
+    /** The last capture that left no file: copied or uploaded only. */
+    loose: null as (ShotMeta & { at: number }) | null,
+    /** What the newest capture of this run gave, for the activity panel. */
+    last: null as { path: string | null; text: string; bad: boolean; url: string | null; at: number } | null,
+  },
   bands: [] as number[],
   /** The parts and clips of the newest audio session, with the time of each. */
   saves: [] as (Save & { at: number })[],
@@ -66,6 +101,71 @@ const app = {
   hotkeyProblem: null as { id: HotkeyId; text: string } | null,
 };
 const traces = { left: new draw.Trace(), right: new draw.Trace() };
+/** The peak meters of the two channels. They fall on their own after a recording. */
+const levels = { left: new draw.Level(), right: new draw.Level() };
+/** Both channels in one, for the large waveform of the audio screen. */
+const mixTrace = new draw.Trace();
+
+/**
+ * What the timeline of the screen capture screen shows while a video
+ * records: a small picture of the source about every second, and the audio
+ * levels by the time of the video.
+ */
+const tape = {
+  thumbs: [] as draw.TapeThumb[],
+  /** The time of the video, the lowest and the highest sample of each audio block. */
+  audio: { t: [] as number[], low: [] as number[], high: [] as number[] },
+  lastThumb: -Infinity,
+};
+
+function clearTape(): void {
+  tape.thumbs = [];
+  tape.audio = { t: [], low: [], high: [] };
+  tape.lastThumb = -Infinity;
+}
+
+/** Takes one small picture of the live source for the timeline, at most one a second. */
+function sampleTape(): void {
+  const rec = app.rec.video;
+  const picture = app.video.picture;
+  if (rec.phase !== "rec" || !picture) return;
+  const seconds = elapsed("video");
+  if (seconds - tape.lastThumb < 1) return;
+  tape.lastThumb = seconds;
+  const height = 54;
+  const width = Math.max(1, Math.round((picture.width / Math.max(1, picture.height)) * height));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")?.drawImage(picture, 0, 0, width, height);
+  tape.thumbs.push({ t: seconds, image: canvas });
+  // A long recording keeps every other picture, so the memory stays small.
+  if (tape.thumbs.length > 1200) tape.thumbs = tape.thumbs.filter((_, index) => index % 2 === 0);
+}
+
+/** Keeps one audio block for the timeline of a video that records. */
+function tapeAudio(left: [number, number], right: [number, number]): void {
+  if (app.rec.video.phase !== "rec") return;
+  const { audio } = tape;
+  audio.t.push(elapsed("video"));
+  audio.low.push(Math.min(left[0], right[0]));
+  audio.high.push(Math.max(left[1], right[1]));
+  if (audio.t.length > 240_000) {
+    const keep = (list: number[]) => list.filter((_, index) => index % 2 === 0);
+    tape.audio = { t: keep(audio.t), low: keep(audio.low), high: keep(audio.high) };
+  }
+}
+
+/** One thing that happened, for the list of events in the activity panel. */
+interface Happening {
+  id: number;
+  text: string;
+  tone: "" | "good" | "bad";
+  /** A file to show in its folder. */
+  path?: string;
+  at: number;
+}
+const events = { list: [] as Happening[], next: 1, /** The newest event the user has seen. */ seen: 0 };
 
 // ---- Small helpers. ----
 
@@ -94,6 +194,8 @@ const reason = (error: unknown) => (typeof error === "string" ? error : error in
 function say(text: string, tone: "" | "good" | "bad" = "", path?: string): void {
   const message = $("message");
   message.className = tone;
+  // A result or a failure also goes to the events of the activity panel.
+  if (text && (tone || path)) logEvent(text, tone, path);
   if (!path) {
     message.textContent = text;
     return;
@@ -168,6 +270,135 @@ function textButton(id: string, className: string, label: string, title: string,
   return element;
 }
 
+// ---- Docks: one panel whose pages are tabs set into its top edge. ----
+
+/** The open page of each dock, by a key that names the dock and its state. */
+const docks: Record<string, string> = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("record.docks") ?? "{}");
+    const docks = saved && typeof saved === "object" ? saved : {};
+    // Once: the audio panel opens on the Mixer now (most just press record), not on the files.
+    if (!localStorage.getItem("record.audioDockMixer")) {
+      if (docks.audio === "recordings" || docks.audio === "files") docks.audio = "mixer";
+      localStorage.setItem("record.audioDockMixer", "1");
+      localStorage.setItem("record.docks", JSON.stringify(docks));
+    }
+    return docks;
+  } catch {
+    return {};
+  }
+})();
+
+/** Shows the pages that `panes` lists as tabs, and the remembered one of them, or `fallback`. */
+function renderDock(root: HTMLElement, key: string, panes: string[], fallback: string): void {
+  root.dataset.dockKey = key;
+  const saved = docks[key];
+  const pane = saved && panes.includes(saved) ? saved : fallback;
+  for (const tab of root.querySelectorAll<HTMLButtonElement>(".dock-tab")) {
+    const name = tab.dataset.pane ?? "";
+    tab.hidden = !panes.includes(name);
+    tab.setAttribute("aria-selected", String(name === pane));
+    tab.tabIndex = name === pane ? 0 : -1;
+  }
+  for (const page of root.querySelectorAll<HTMLElement>(".dock-pane")) page.hidden = page.dataset.pane !== pane;
+  // Folded, the dock is a thin strip with one icon per page.
+  const shut = folded(root.id);
+  root.classList.toggle("collapsed", shut);
+  root.closest(".view")?.classList.toggle("dock-folded", shut);
+  const fold = root.querySelector<HTMLButtonElement>(".dock-fold");
+  if (fold) {
+    fold.title = shut ? "Show the panel" : "Fold the panel to a strip";
+    fold.setAttribute("aria-label", fold.title);
+    fold.setAttribute("aria-expanded", String(!shut));
+  }
+}
+
+/**
+ * Whether each dock is folded to a strip. A dock folds by itself while its
+ * screen records, and opens again after; the user can fold or open it by
+ * hand at any time. The choice made while nothing records is remembered.
+ */
+const foldState = {
+  idle: ((): Record<string, boolean> => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("record.dockFold") ?? "{}");
+      return saved && typeof saved === "object" ? saved : {};
+    } catch {
+      return {};
+    }
+  })(),
+  /** The choice of the user during the current recording. */
+  live: {} as Record<string, boolean | undefined>,
+  wasLive: {} as Record<string, boolean>,
+};
+
+/** True while the screen of this dock records, so the dock steps aside. */
+function dockRecording(id: string): boolean {
+  if (id === "dock") return active("video");
+  // The panel under the audio tracks stays open: its mixer and levels matter while recording.
+  if (id === "audio-dock") return false;
+  if (id === "shot-dock") return Boolean(app.snapshot?.autoActive);
+  return false;
+}
+
+function folded(id: string): boolean {
+  const recording = dockRecording(id);
+  if (foldState.wasLive[id] !== recording) {
+    foldState.wasLive[id] = recording;
+    delete foldState.live[id];
+  }
+  return recording ? (foldState.live[id] ?? true) : Boolean(foldState.idle[id]);
+}
+
+function setFolded(id: string, shut: boolean): void {
+  if (dockRecording(id)) foldState.live[id] = shut;
+  else {
+    foldState.idle[id] = shut;
+    try {
+      localStorage.setItem("record.dockFold", JSON.stringify(foldState.idle));
+    } catch {
+      // The choice lasts for this run only.
+    }
+  }
+  render();
+}
+
+/** A click on a tab opens its page; Left and Right move between the tabs. */
+function setupDocks(): void {
+  const open = (root: HTMLElement, tab: HTMLButtonElement) => {
+    docks[root.dataset.dockKey ?? root.id] = tab.dataset.pane ?? "";
+    try {
+      localStorage.setItem("record.docks", JSON.stringify(docks));
+    } catch {
+      // The choice lasts for this run only.
+    }
+    // A tab of the folded strip opens the dock on its page.
+    if (root.classList.contains("collapsed")) setFolded(root.id, false);
+    else render();
+    root.querySelector<HTMLButtonElement>(`.dock-tab[data-pane="${tab.dataset.pane}"]`)?.focus();
+  };
+  for (const root of document.querySelectorAll<HTMLElement>(".dock")) {
+    root.addEventListener("click", (event) => {
+      const fold = (event.target as Element).closest<HTMLButtonElement>(".dock-fold");
+      if (fold && root.contains(fold)) {
+        setFolded(root.id, !root.classList.contains("collapsed"));
+        return;
+      }
+      const tab = (event.target as Element).closest<HTMLButtonElement>(".dock-tab");
+      if (tab && root.contains(tab)) open(root, tab);
+    });
+    root.addEventListener("keydown", (event) => {
+      const tab = (event.target as Element).closest<HTMLButtonElement>(".dock-tab");
+      if (!tab || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      const shown = [...root.querySelectorAll<HTMLButtonElement>(".dock-tab")].filter((each) => !each.hidden);
+      const next = shown[(shown.indexOf(tab) + (event.key === "ArrowRight" ? 1 : shown.length - 1)) % shown.length];
+      event.preventDefault();
+      event.stopPropagation();
+      if (next) open(root, next);
+    });
+  }
+}
+
 // ---- Interface settings. ----
 
 function readUi(text: string): Ui {
@@ -175,11 +406,11 @@ function readUi(text: string): Ui {
   try {
     const stored = JSON.parse(text) as Record<string, unknown> | null;
     if (!stored || typeof stored !== "object") return ui;
-    for (const name of ["startAudioAtOnce", "startVideoAtOnce", "thumbnails"] as const) {
+    for (const name of ["startAudioAtOnce", "startVideoAtOnce", "thumbnails", "editAfterCapture", "screenWindows"] as const) {
       if (typeof stored[name] === "boolean") ui[name] = stored[name] as boolean;
     }
     const stored_views = stored.views as Record<string, unknown> | undefined;
-    for (const name of ["recent", "audio", "video"] as const) {
+    for (const name of ["recent", "audio", "video", "screenshot"] as const) {
       const view = stored_views?.[name];
       if (views.some((one) => one.view === view)) ui.views[name] = view as View;
     }
@@ -196,12 +427,44 @@ function saveUi(): void {
   void bridge.setUiSettings(JSON.stringify(app.ui)).catch(fail);
 }
 
+/** True for this run once the user agreed to show the pictures of the files. */
+let mediaRevealed = false;
+const picturesAllowed = () => app.ui.thumbnails || mediaRevealed;
+
 function setView(browser: Browser, view: View): void {
-  app.ui.views[browser] = view;
-  // The thumbnail view is the place where the user turns the pictures on.
-  if (view === "thumbs") app.ui.thumbnails = true;
-  saveUi();
-  render();
+  const apply = () => {
+    app.ui.views[browser] = view;
+    saveUi();
+    render();
+  };
+  // The list shows names only. The other views show the pictures of the
+  // files, so they ask first, unless the user said not to.
+  if (view === "list" || picturesAllowed()) apply();
+  else askReveal(view, apply);
+}
+
+/** Warns that a view shows the pictures of the recordings and screenshots. */
+function askReveal(view: View, then: () => void): void {
+  openDialog(
+    "Show previews?",
+    (body) => {
+      const always = h("input", { type: "checkbox", id: "reveal-always" });
+      const show = h("button", { className: "button go", type: "submit", textContent: "Show previews", id: "reveal-yes" });
+      body.append(
+        h("p", { textContent: view === "thumbs" ? "The thumbnail view shows a picture of every screenshot and video in the list." : "The details view shows a tiny 8 × 8 sketch of every screenshot and video: its colours, not its content." }),
+        h("p", { className: "hint", textContent: "Anyone who can see your screen will see them. The list view shows names only." }),
+        h("label", { className: "check" }, always, h("span", { textContent: " Don't ask again" })),
+        h("div", { className: "buttons" }, closeButton("Keep list"), show),
+      );
+    },
+    () => {
+      dialog.close();
+      mediaRevealed = true;
+      if ((document.getElementById("reveal-always") as HTMLInputElement | null)?.checked) app.ui.thumbnails = true;
+      then();
+    },
+  );
+  $("reveal-yes").focus();
 }
 
 // ---- Routes. ----
@@ -217,19 +480,123 @@ function go(route: Route): void {
   location.hash = route === "home" ? "/" : `/${route}`;
 }
 
+// ---- Windows. ----
+//
+// Home lives in the main window. Audio, video, and screenshots can each open
+// in a window of their own (labels `screen-audio` and so on). Every window
+// gets every event of the engines, so a follow-up with side effects (a take
+// onto the timeline, the image editor after a capture, the tracks of the
+// audio workspace) runs in one window only: the one that owns the screen.
+
+/** This window's label, and what each open window shows. */
+const windows = { label: bridge.windowLabel, views: {} as Record<string, WindowView> };
+const inScreenWindow = () => windows.label.startsWith("screen-");
+
+/**
+ * True when this window acts for a screen: the screen window that shows it,
+ * else any other window that shows it, else the main window.
+ */
+function owns(route: Route): boolean {
+  if (bridge.demo) return true;
+  const showing = Object.keys(windows.views)
+    .filter((label) => windows.views[label]?.route === route)
+    .sort();
+  return (showing.find((label) => label.startsWith("screen-")) ?? showing[0] ?? "main") === windows.label;
+}
+
+/** True when the main action opens a screen in a window of its own. */
+function opensWindow(route: Route): boolean {
+  // The browser preview has no windows of the program: it keeps one tab.
+  return !bridge.demo && route !== "home" && route !== app.route && app.ui.screenWindows && !inScreenWindow();
+}
+
+// The audio workspace tells what it has open (see `onViewing` below) while
+// it draws, so the title follows a frame later, outside that drawing.
+let viewingFrame = 0;
+window.addEventListener("record:viewing", () => {
+  if (viewingFrame) return;
+  viewingFrame = requestAnimationFrame(() => {
+    viewingFrame = 0;
+    renderTabs();
+    reportView();
+  });
+});
+
+/** What this window shows on a screen: the file or the project, and a few words more. */
+function viewing(route: Route): { name: string; path: string; detail: string } {
+  if (route === "audio") {
+    const open = viewingAudio();
+    if (!open) return { name: "", path: "", detail: "" };
+    return { name: open.name || baseName(open.path), path: open.path, detail: open.dirty ? "unsaved changes" : "" };
+  }
+  if (route === "video") {
+    const project = projectFacts();
+    if (!project.ready) return { name: "", path: "", detail: "" };
+    return { name: project.name, path: project.path, detail: `${project.media} imported ${project.media === 1 ? "file" : "files"}` };
+  }
+  if (route === "screenshot") {
+    const shot = pickedShot();
+    return shot ? { name: shot.name, path: shot.path, detail: "" } : { name: "", path: "", detail: "" };
+  }
+  return { name: "", path: "", detail: "" };
+}
+
+let reported = "";
+
+/**
+ * Tells the program what this window shows, which names the window after
+ * it, and learns what the other windows show. Only a change is sent.
+ */
+function reportView(): void {
+  const route = app.route;
+  const open = viewing(route);
+  const key = JSON.stringify([route, open]);
+  if (key === reported) return;
+  reported = key;
+  document.title = route === "home" ? "record" : `record · ${navNames[route]}${open.name ? ` — ${open.name}` : ""}`;
+  void bridge.setWindowRoute(route, open).then(
+    (info) => {
+      windows.label = info.label;
+      windows.views = info.views;
+      if (app.activityOpen) renderActivity();
+    },
+    () => undefined,
+  );
+}
+
+/**
+ * Opens a screen: in this window, or in a window of its own as the setting
+ * says. With `start`, a recorder starts its recording once it shows.
+ */
+function openScreen(route: Route, how: OpenHow = "auto", start = false): void {
+  closeNav();
+  const windowed = route !== "home" && (how === "window" || (how === "auto" && opensWindow(route)));
+  if (!windowed) {
+    app.pending = start && isRecorder(route) && !active(route) ? route : null;
+    if (route !== app.route) go(route);
+    else if (app.pending) {
+      app.pending = null;
+      void startRecording(route as Recorder);
+    }
+    return;
+  }
+  void bridge.openScreenWindow(route, start && isRecorder(route) && !active(route)).catch(fail);
+}
+
 async function refreshFiles(mode: Mode): Promise<void> {
   try {
     app.files[mode] = await bridge.files(mode);
   } catch (error) {
     fail(error);
   }
-  if (mode === "screenshot") app.shots.picked = Math.min(app.shots.picked, Math.max(0, app.files.screenshot.length - 1));
+  if (mode === "screenshot" && !app.files.screenshot.some((file) => file.path === app.shots.picked)) app.shots.picked = null;
   render();
 }
 
 async function enter(route: Route): Promise<void> {
   app.route = route;
   closeActivity();
+  closeNav();
   render();
   if (route === "home") await Promise.all((["audio", "video", "screenshot"] as const).map(refreshFiles));
   else await refreshFiles(route);
@@ -274,13 +641,20 @@ function target(): Recorder | null {
 /** Empties the state of one mode before a new recording. */
 function resetRecording(mode: Recorder): void {
   app.rec[mode] = idleRec();
-  if (mode !== "audio") return;
+  if (mode !== "audio") {
+    clearTape();
+    return;
+  }
   app.bands = [];
   traces.left.clear();
   traces.right.clear();
+  mixTrace.clear();
+  levels.left.reset();
+  levels.right.reset();
 }
 
-async function startRecording(mode: Recorder): Promise<void> {
+/** Starts one mode. `sources` records only those audio mixer sources (from the video editor's Source viewer). */
+async function startRecording(mode: Recorder, sources?: string[]): Promise<void> {
   if (active(mode)) return;
   resetRecording(mode);
   app.rec[mode].phase = "starting";
@@ -289,7 +663,18 @@ async function startRecording(mode: Recorder): Promise<void> {
   render();
   const { monitor, fps, region, useRegion } = app.video;
   try {
-    const path = await bridge.startRecording(mode, mode === "video" ? { monitor, fps, region: useRegion ? region : null } : {});
+    if (mode === "video") {
+      // The layers and the quality of the profile go with the recording.
+      const scene = await sceneForRecording();
+      try {
+        await bridge.setVideoScene(scene.png, scene.bitrate, scene.dynamic);
+        // The live sources (camera, video, clock…) are drawn in while it records.
+        await scene.start();
+      } catch (error) {
+        say(`Recording without layers: ${reason(error)}`, "bad");
+      }
+    }
+    const path = await bridge.startRecording(mode, mode === "video" ? { monitor, fps, region: useRegion ? region : null, captureCursor: captureCursor() } : sources?.length ? { sources } : {});
     if (active(mode) && !app.rec[mode].file) {
       app.rec[mode].file = path;
       render();
@@ -372,6 +757,9 @@ function onStarting(mode: Recorder, path: string, countdown: number): void {
   rec.countdown = countdown;
   rec.phase = countdown > 0 ? "countdown" : "starting";
   if (mode === "audio") app.saves = [];
+  // The timeline shows where the take will land.
+  // Only the window that owns the video screen marks the timeline.
+  if (mode === "video" && owns("video")) takeStarting();
   render();
 }
 
@@ -382,6 +770,7 @@ function onStarted(mode: Recorder, facts: string): void {
     rec.phase = "rec";
     rec.since = performance.now();
   }
+  if (!rec.startedAt) rec.startedAt = Date.now();
   render();
 }
 
@@ -403,9 +792,19 @@ function onStopped(mode: Recorder, update: Stopped): void {
   else if (update.error) say(`Recording failed: ${update.error}`, "bad");
   else if (update.discarded) say("Discarded");
   else if (update.file) say(`Saved ${update.file}`, "good", path || undefined);
+  // A finished audio recording is selected in the Files page; the panel stays
+  // on the page the user chose (the take is already a track above).
+  if (mode === "audio" && !update.error && !update.discarded) {
+    const newest = app.saves[app.saves.length - 1];
+    if (newest) app.picked.audio = newest.path;
+  }
   render();
-  // A finished video opens in the editor, unless another one is open there.
-  if (mode === "video" && !update.error && !update.discarded && path && app.route === "video" && !videoEditorOpen()) void openVideoEditor(path);
+  // A finished take goes to the Recordings bin and onto the timeline of the project.
+  if (mode === "video") {
+    // One window puts the take on the timeline and saves the project.
+    if (!update.error && !update.discarded && path && owns("video")) void takeFinished(path);
+    else takeCancelled();
+  }
   void refreshFiles(mode);
 }
 
@@ -423,11 +822,14 @@ function onSound(update: SoundUpdate): void {
     case "started":
       traces.left.setRate(update.sampleRate);
       traces.right.setRate(update.sampleRate);
+      mixTrace.setRate(update.sampleRate);
       onStarted("audio", `MP3 ${Math.round(update.bitrate / 1000)} kbps ${update.sampleRate / 1000} kHz`);
       break;
     case "block":
       traces.left.push(update.left);
       traces.right.push(update.right);
+      mixTrace.push([Math.min(update.left[0], update.right[0]), Math.max(update.left[1], update.right[1])]);
+      // The video timeline takes its audio from the video recorder's own "block".
       app.bands = update.bands;
       rec.seconds = update.seconds;
       break;
@@ -447,6 +849,9 @@ function onSound(update: SoundUpdate): void {
       onStopped("audio", update);
       break;
   }
+  // The audio workspace records into its tracks from the same updates, in
+  // the one window that owns the audio screen.
+  if (owns("audio")) workspaceSound(update);
 }
 
 /** Asks for a name and cuts the audio since the last file into a clip. */
@@ -495,6 +900,10 @@ function onVideo(update: VideoUpdate): void {
     case "started":
       onStarted("video", `${update.width}x${update.height} ${update.fps} fps H.264 AAC`);
       break;
+    case "block":
+      // The video recorder's own sound, for the audio track of its timeline.
+      tapeAudio(update.left, update.right);
+      break;
     case "finalizing":
       rec.phase = "saving";
       render();
@@ -537,14 +946,15 @@ async function pickRegion(): Promise<void> {
  */
 async function pollPicture(): Promise<void> {
   const video = app.video;
-  const box = sourceBox();
-  if (video.polling || !box || app.route !== "video" || videoEditorOpen() || document.hidden) return;
+  // A region shows inside its monitor, so the viewer can draw it in place.
+  const box = previewBox();
+  if (video.polling || !box || app.route !== "video" || !liveViewer() || document.hidden) return;
   video.polling = true;
   let problem = "";
   try {
     const { left, top, width, height } = box;
     const picture = await createImageBitmap(await bridge.monitorPreview({ left, top, width, height }));
-    if (sourceBox() === box) {
+    if (previewBox() === box) {
       video.picture?.close();
       video.picture = picture;
     } else picture.close();
@@ -555,19 +965,19 @@ async function pollPicture(): Promise<void> {
     video.problem = problem;
     const empty = $("desktop-empty");
     empty.textContent = problem;
-    empty.hidden = !problem || videoEditorOpen();
+    empty.hidden = !problem || !liveViewer();
   }
   video.polling = false;
 }
 
 // ---- Screenshots. ----
 
-const captures: { kind: CaptureKind; name: string; hotkey?: HotkeyId }[] = [
-  { kind: "region", name: "Region", hotkey: "region" },
-  { kind: "fullscreen", name: "Fullscreen", hotkey: "fullscreen" },
-  { kind: "window", name: "Active window", hotkey: "window" },
-  { kind: "monitor", name: "Active monitor" },
-  { kind: "last", name: "Last region" },
+const captures: { kind: CaptureKind; name: string; short: string; hotkey?: HotkeyId }[] = [
+  { kind: "region", name: "Region", short: "Region", hotkey: "region" },
+  { kind: "fullscreen", name: "Fullscreen", short: "Fullscreen", hotkey: "fullscreen" },
+  { kind: "window", name: "Active window", short: "Window", hotkey: "window" },
+  { kind: "monitor", name: "Active monitor", short: "Monitor" },
+  { kind: "last", name: "Last region", short: "Last region" },
 ];
 
 /** The keys of one global hotkey, while it is on. */
@@ -576,8 +986,27 @@ function hotkeyKeys(id: HotkeyId | undefined): string {
   return hotkey?.enabled ? hotkey.keys : "";
 }
 
+/** The kind of the last capture: the big capture button takes it again. */
+let shotKind: CaptureKind = (() => {
+  try {
+    const saved = localStorage.getItem("record.shotKind");
+    return captures.find((item) => item.kind === saved)?.kind ?? "region";
+  } catch {
+    return "region";
+  }
+})();
+
 async function capture(kind: CaptureKind, delayed = false): Promise<void> {
   if (app.shots.busy) return;
+  if (kind !== shotKind) {
+    shotKind = kind;
+    try {
+      localStorage.setItem("record.shotKind", kind);
+    } catch {
+      // The choice lasts for this run only.
+    }
+    render();
+  }
   try {
     await bridge.capture(kind, delayed);
   } catch (error) {
@@ -609,10 +1038,22 @@ function onShot(update: ShotUpdate): void {
       const linked = !update.error && !update.url && update.file && update.path;
       if (update.error) parts.unshift(update.error);
       say(parts.filter(Boolean).join(" · "), update.error ? "bad" : "good", linked ? (update.path ?? undefined) : undefined);
-      shots.picked = 0;
-      // An edited file keeps its name, so the picture must load again.
+      shots.last = { path: update.path, text: parts.filter(Boolean).join(" · "), bad: Boolean(update.error), url: update.url, at: Date.now() };
+      if (update.path) {
+        const path = update.path;
+        shots.meta.set(path, { width: update.width, height: update.height, url: update.url, hdrNits: update.hdrNits, copied: update.copied });
+        // The new shot shows at once: selected, in the browser and in the
+        // preview, before the folder has been read again.
+        shots.picked = path;
+        shots.fresh = path;
+        const listed = app.files.screenshot.find((file) => file.path === path);
+        if (listed) listed.modifiedMs = Date.now();
+        else app.files.screenshot.unshift({ name: update.file ?? baseName(path), path, ageSeconds: 0, modifiedMs: Date.now(), sizeBytes: 0 });
+        // An edited file keeps its name, so the picture must load again.
+        forgetThumbnail(path);
+        if (app.ui.editAfterCapture && !update.error && owns("screenshot")) editShot(path);
+      }
       shots.shown = "";
-      if (update.path) forgetThumbnail(update.path);
       void refreshFiles("screenshot");
       break;
     }
@@ -632,11 +1073,86 @@ function onShot(update: ShotUpdate): void {
   render();
 }
 
+/** The selected screenshot, or the newest one. */
 function pickedShot(): FileEntry | undefined {
-  return app.files.screenshot[app.shots.picked];
+  const files = app.files.screenshot;
+  return files.find((file) => file.path === app.shots.picked) ?? files[0];
 }
 
-/** Loads the selected screenshot and draws it, or a stand-in in the simulation. */
+/** Opens a screenshot in the image editor. A saved edit is shown and selected. */
+function editShot(path: string): void {
+  openImageEditor(path, {
+    bridge,
+    say: (text, tone = "") => say(text, tone),
+    onSaved: (written) => {
+      forgetThumbnail(written);
+      if (app.shots.shown === written) app.shots.shown = "";
+      app.shots.picked = written;
+      void refreshFiles("screenshot").then(() => render());
+    },
+  });
+}
+
+/** Opens a recording as the project of the audio workspace. */
+function editAudio(path: string): void {
+  if (app.route !== "audio") go("audio");
+  openInWorkspace(path);
+}
+
+/** The count on the Mixer tab: how many sources the recordings take. */
+function mixCount(): string {
+  const count = mixSourceCount();
+  return count === null ? "" : String(count);
+}
+
+/** What the audio workspace asks of the program. */
+/** What the audio workspace has open: its name, its path ("" when new), and whether it has unsaved changes. */
+let audioViewing: { name: string; path: string; dirty: boolean } | null = null;
+/** The file the audio screen shows, for the window title and the Activity panel. */
+export function viewingAudio(): typeof audioViewing {
+  return audioViewing;
+}
+
+function startWorkspace(): void {
+  // The mixer first: the workspace shows its summary on the setup button.
+  setupMixer(bridge, (text, tone = "") => say(text, tone));
+  $("audio-mixer").append(mixerPanel());
+  onMixChange(() => {
+    if (app.route === "audio") $("audio-mixer-count").textContent = mixCount();
+  });
+  setupAudioGrip();
+  setupWorkspace(
+    $("aw"),
+    {
+      bridge,
+      say: (text, tone = "") => say(text, tone),
+      phase: () => app.rec.audio.phase,
+      startRecording: () => void startRecording("audio"),
+      stopRecording: () => void stopRecording("audio"),
+      togglePause: () => void togglePause("audio"),
+      clip: openClipName,
+      saved: (written) => {
+        app.picked.audio = written;
+        void refreshFiles("audio").then(() => render());
+      },
+      openDock: (pane) => openDockPane("audio-dock", "audio", pane),
+      appMenu: (name) => menuEntries(name, true),
+      pickedFile: () => app.picked.audio,
+      openSettings,
+      audioFolder: () => app.snapshot?.audioFolder ?? "",
+      videoFolder: () => app.snapshot?.videoFolder ?? "",
+      // What the audio workspace has open, for the window title and the Activity panel:
+      // kept here, and sent as a `record:viewing` event to whoever shows it.
+      onViewing: (name, path, dirty) => {
+        audioViewing = { name, path, dirty };
+        window.dispatchEvent(new CustomEvent("record:viewing", { detail: { screen: "audio", name, path, dirty } }));
+      },
+    },
+    { effects: $("aw-effects"), history: $("aw-history"), chain: $("aw-chain"), chainCount: $("aw-chain-count") },
+  );
+}
+
+/** Loads the selected screenshot and draws it, or a stand-in when there is no picture. */
 async function showShot(): Promise<void> {
   const shots = app.shots;
   const file = pickedShot();
@@ -644,11 +1160,8 @@ async function showShot(): Promise<void> {
   $("shot-empty").hidden = Boolean(file);
   if (!file) {
     shots.shown = "";
+    shots.bitmap = null;
     draw.contain(canvas, null, 0, 0);
-    return;
-  }
-  if (bridge.demo) {
-    draw.standInShot(canvas, app.files.screenshot.length - shots.picked);
     return;
   }
   if (shots.shown !== file.path) {
@@ -662,8 +1175,10 @@ async function showShot(): Promise<void> {
     } catch (error) {
       if (shots.shown === file.path) fail(error);
     }
+    if (app.route === "screenshot") renderShotInfo();
   }
-  draw.contain(canvas, shots.bitmap, shots.bitmap?.width ?? 0, shots.bitmap?.height ?? 0);
+  if (shots.bitmap) draw.contain(canvas, shots.bitmap, shots.bitmap.width, shots.bitmap.height);
+  else draw.standInShot(canvas, app.files.screenshot.length - app.files.screenshot.indexOf(file));
 }
 
 async function withShot(action: (path: string) => Promise<void>, done: string): Promise<void> {
@@ -675,6 +1190,29 @@ async function withShot(action: (path: string) => Promise<void>, done: string): 
   } catch (error) {
     fail(error);
   }
+}
+
+/** Copies the upload link of a screenshot. */
+function copyLink(url: string): void {
+  navigator.clipboard.writeText(url).then(
+    () => say(`Copied ${url}`, "good"),
+    (error: unknown) => fail(error),
+  );
+}
+
+/** The paths of the screenshots as the browser shows them. */
+function shotOrder(): string[] {
+  return [...$("screenshot-files").querySelectorAll<HTMLElement>("button.file")].map((button) => button.dataset.path ?? "");
+}
+
+/** Moves the selection one screenshot up or down, in the order of the browser. */
+function stepShot(by: number): void {
+  const order = shotOrder();
+  const at = order.indexOf(pickedShot()?.path ?? "");
+  const next = order[at + by];
+  if (at < 0 || !next) return;
+  app.shots.picked = next;
+  render();
 }
 
 // ---- Settings that change through the bridge. ----
@@ -731,9 +1269,8 @@ const reveal = (path: string) => void bridge.reveal(path).catch(fail);
 /** Moves one listed file to the Recycle Bin. */
 async function removeFile(path: string): Promise<void> {
   try {
-    if (videoEditorInfo()?.path === path) await closeVideoEditor();
-    if (videoEditorInfo()?.path === path) return;
     await bridge.deleteFile(path);
+    if (kindOf(path) === "video") mediaRemoved(path);
   } catch (error) {
     fail(error);
     return;
@@ -741,8 +1278,35 @@ async function removeFile(path: string): Promise<void> {
   forgetThumbnail(path);
   app.saves = app.saves.filter((save) => save.path !== path);
   for (const name of ["recent", "audio"] as const) if (app.picked[name] === path) app.picked[name] = null;
+  const files = app.files.screenshot;
+  const at = files.findIndex((file) => file.path === path);
+  if (at >= 0 && pickedShot()?.path === path) {
+    // The next screenshot in the list takes the place of the deleted one.
+    app.shots.picked = files[at + 1]?.path ?? files[at - 1]?.path ?? null;
+  }
+  app.shots.meta.delete(path);
   say(`Deleted ${baseName(path)}`);
   void refreshFiles(kindOf(path));
+}
+
+/** Asks before a file goes to the Recycle Bin. Shift+Delete does not ask. */
+function askRemove(path: string): void {
+  openDialog(
+    "Delete",
+    (body) => {
+      const sure = h("button", { className: "button go", type: "submit", textContent: "Delete", id: "delete-yes" });
+      body.append(
+        h("p", { textContent: baseName(path) }),
+        h("p", { className: "hint", textContent: "The file goes to the Recycle Bin. Shift+Delete skips this question." }),
+        h("div", { className: "buttons" }, closeButton("Cancel"), sure),
+      );
+    },
+    () => {
+      dialog.close();
+      void removeFile(path);
+    },
+  );
+  $("delete-yes").focus();
 }
 
 /** The buttons that every browser has for its selected file. */
@@ -750,21 +1314,35 @@ function fileActions(path: string | null, more: Action[] = []): Action[] {
   return [
     ...more,
     { id: "reveal", label: "Show in folder", icon: lineIcons.folder, enabled: path !== null, run: () => path && reveal(path) },
-    { id: "delete", label: "Delete", icon: lineIcons.trash, enabled: path !== null, run: () => path && void removeFile(path) },
+    { id: "folder", label: "Open folder", icon: fileIcons.openFolder, enabled: app.route !== "home", keys: keysOf("openFolder"), run: () => void openFolder() },
+    { id: "delete", label: "Delete", icon: lineIcons.trash, enabled: path !== null, keys: "Delete", run: () => path && askRemove(path) },
   ];
 }
 
-function browser(name: Browser, items: Item[], selected: string | null, empty: string, select: (item: Item) => void, open: (item: Item) => void): void {
+function browser(
+  name: Browser,
+  items: Item[],
+  selected: string | null,
+  empty: string,
+  select: (item: Item) => void,
+  open: (item: Item) => void,
+  more: Partial<BrowserOptions> = {},
+): void {
+  const view = app.ui.views[name];
   renderBrowser($(name === "recent" ? "recent" : `${name}-files`), {
     items,
     selected,
-    view: app.ui.views[name],
-    thumbnails: app.ui.thumbnails,
+    view,
+    // Pictures show only after the user agreed to them, and never in the list.
+    thumbnails: view !== "list" && picturesAllowed(),
     empty,
     thumbnail: bridge.thumbnail,
     select,
     open,
-    remove: (item) => void removeFile(item.path),
+    remove: (item, now) => (now ? void removeFile(item.path) : askRemove(item.path)),
+    // A selection in the media pool opens the video in the editor.
+    selectOnMove: name !== "video",
+    ...more,
   });
 }
 
@@ -780,77 +1358,340 @@ function stateText(mode: Recorder): string {
   return rec.phase === "countdown" ? `${label} ${rec.countdown}` : label;
 }
 
+/** Short names of the screens, for the screen button of the title bar. */
+const navNames: Record<Route, string> = { home: "Home", audio: "Audio", video: "Video", screenshot: "Screenshot" };
+
 function renderTabs(): void {
-  const { shots, route, snapshot } = app;
-  for (const tab of document.querySelectorAll<HTMLElement>(".tab")) {
-    const target = tab.dataset.route as Route;
-    tab.setAttribute("aria-selected", String(target === route));
-    const busy = target === "screenshot" ? shots.busy || Boolean(snapshot?.autoActive) : isRecorder(target) && active(target);
-    tab.classList.toggle("busy", busy);
-    tab.title = `${routeNames[target]} · ${keysOf(target)}`;
-  }
+  const { route } = app;
+  const name = $("nav-name");
+  if (name.textContent !== navNames[route]) name.textContent = navNames[route];
+  // A red dot on the screen button while anything records.
+  $("nav-rec").hidden = !recorders.some(active);
+  // What is open, small beside the name; the full path in the tip.
+  const open = viewing(route);
+  const file = $("nav-file");
+  if (file.textContent !== open.name) file.textContent = open.name;
+  file.hidden = !open.name;
+  $("nav-button").dataset.open = open.path || open.name;
+  renderNav();
   for (const view of document.querySelectorAll<HTMLElement>(".view")) view.classList.toggle("on", view.id === route);
   for (const choice of document.querySelectorAll<HTMLAnchorElement>(".choice")) {
     const mode = choice.dataset.mode as Mode;
     choice.classList.toggle("busy", isRecorder(mode) && active(mode));
     const keys = choice.querySelector("kbd");
     if (keys) keys.textContent = keysOf(mode);
+    choice.title = `Open ${routeNames[mode]} · ${keysOf(mode)}`;
   }
+  renderBadges();
   renderActivity();
 }
 
-/** The short text of the activity button: the count, and the state of a single recording. */
-function activityLabel(): string {
-  const running = recorders.filter(active);
-  if (!running.length) return "";
-  if (running.length > 1) return String(running.length);
-  const mode = running[0]!;
-  const rec = app.rec[mode];
-  const state = rec.phase === "countdown" ? `${rec.countdown} s` : live(mode) ? clock(elapsed(mode)) : stateLabels[rec.phase].slice(2).toLowerCase();
-  return `1 · ${state}`;
+/** What one screen does now, for its tab and its home card. `null` when it rests. */
+function badgeOf(route: Route): { text: string; tone: string } | null {
+  if (route === "home") return null;
+  if (route === "screenshot") {
+    if (app.shots.busy) return { text: "CAPTURING", tone: "on" };
+    return app.snapshot?.autoActive ? { text: `AUTO ${number(app.snapshot.intervalSeconds)} s`, tone: "on" } : null;
+  }
+  const rec = app.rec[route];
+  if (rec.phase === "idle") return null;
+  if (rec.phase === "countdown") return { text: `STARTS IN ${rec.countdown}`, tone: "countdown" };
+  if (rec.phase === "starting" || rec.phase === "saving") return { text: stateLabels[rec.phase].slice(2).toUpperCase(), tone: "" };
+  return { text: `${rec.phase === "rec" ? "● REC" : "PAUSED"} ${clock(elapsed(route))}`, tone: rec.phase };
 }
 
-/** The activity button and its panel: every recording that runs, with its controls. */
+/** The badges of the home cards. The paint loop calls this too, for the clocks. */
+function renderBadges(): void {
+  for (const mode of ["audio", "video", "screenshot"] as const) {
+    const badge = document.getElementById(`badge-${mode}`);
+    if (!badge) continue;
+    const now = badgeOf(mode);
+    badge.hidden = now === null;
+    if (!now) continue;
+    if (badge.textContent !== now.text) badge.textContent = now.text;
+    const className = `badge ${now.tone}`.trim();
+    if (badge.className !== className) badge.className = className;
+  }
+}
+
+const shortNames: Record<Recorder, string> = { audio: "Audio", video: "Video" };
+
+/** What a recording does now, in a word or a clock: for the activity button. */
+function liveValue(mode: Recorder): string {
+  const rec = app.rec[mode];
+  if (rec.phase === "countdown") return `in ${rec.countdown} s`;
+  if (rec.phase === "starting") return "starting";
+  if (rec.phase === "saving") return "saving";
+  return clock(elapsed(mode));
+}
+
+/**
+ * The live part of the activity button: for each recording a dot, the mode
+ * and the clock, or the countdown or "saving"; the state of the screenshots
+ * while they capture or run on a timer. Rebuilt only when the state changes;
+ * the paint loop moves the clocks.
+ */
+function renderActivityButton(): void {
+  const pieces: HTMLElement[] = [];
+  let key = "";
+  const piece = (className: string, name: string, value: string, id = "") =>
+    h("span", { className: `live ${className}` }, h("i", { className: "live-dot" }), h("b", { textContent: name }), h("span", { className: "live-clock", id, textContent: value }));
+  for (const mode of recorders.filter(active)) {
+    const rec = app.rec[mode];
+    key += `${mode}:${rec.phase}:${rec.phase === "countdown" ? rec.countdown : ""}|`;
+    pieces.push(piece(rec.phase, shortNames[mode], liveValue(mode), `activity-clock-${mode}`));
+  }
+  if (app.shots.busy) {
+    key += "shot|";
+    pieces.push(piece("countdown", "Shot", "capturing"));
+  } else if (app.snapshot?.autoActive) {
+    const every = `every ${number(app.snapshot.intervalSeconds)} s`;
+    key += `auto:${every}|`;
+    pieces.push(piece("auto", "Auto", every));
+  }
+  const holder = $("activity-count");
+  if (holder.dataset.key === key) return;
+  holder.dataset.key = key;
+  holder.replaceChildren(...pieces);
+}
+
+/** Keeps one event for the activity panel. The newest 50 stay. */
+function logEvent(text: string, tone: "" | "good" | "bad", path?: string): void {
+  events.list.unshift({ id: events.next++, text, tone, path, at: Date.now() });
+  events.list.length = Math.min(events.list.length, 50);
+  renderActivity();
+}
+
+const timeOfDay = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
+/** What the next recording of a mode will be, while nothing records. */
+function readyFacts(mode: Recorder): string {
+  if (mode === "audio") return "MP3 320 kbps · what the speakers play";
+  const box = sourceBox();
+  return box ? `${box.width}x${box.height} ${app.video.fps} fps H.264 AAC` : `${app.video.fps} fps H.264 AAC`;
+}
+
+/** What happens to a screenshot after it is taken, in a few words. */
+function afterFacts(): string {
+  const snapshot = app.snapshot;
+  if (!snapshot) return "";
+  const after = [snapshot.copy && "copy", snapshot.save && `save ${snapshot.format}`, snapshot.upload && `upload to ${snapshot.destination ?? "none"}`, app.ui.editAfterCapture && "edit"].filter(Boolean).join(" + ");
+  return after || "nothing";
+}
+
+/** The activity button and its panel: every recording that runs, with its controls, the screenshots, and the recent events. */
 function renderActivity(): void {
   const running = recorders.filter(active);
   const button = $("activity");
-  button.classList.toggle("on", running.length > 0);
+  const shooting = app.shots.busy || Boolean(app.snapshot?.autoActive);
+  button.classList.toggle("on", running.length > 0 || shooting);
   button.classList.toggle("rec", running.some((mode) => app.rec[mode].phase === "rec"));
   button.setAttribute("aria-expanded", String(app.activityOpen));
-  button.title = `Activity · ${keysOf("activity")}`;
-  button.setAttribute("aria-label", running.length ? `Activity, ${running.length} recording` : "Activity, idle");
-  $("activity-count").textContent = activityLabel();
+  button.title = `Activity: recordings, captures and events · ${keysOf("activity")}`;
+  renderActivityButton();
+  // The events since the panel was open last.
+  const before = events.seen;
+  if (app.activityOpen) events.seen = events.list[0]?.id ?? events.seen;
+  const unseen = events.list.filter((one) => one.id > events.seen);
+  const badge = $("activity-unseen");
+  badge.hidden = unseen.length === 0;
+  badge.textContent = unseen.length > 9 ? "9+" : String(unseen.length);
+  badge.classList.toggle("bad", unseen.some((one) => one.tone === "bad"));
+  const recording = running.length ? running.map((mode) => `${modeNames[mode]} ${stateLabels[app.rec[mode].phase].slice(2).toLowerCase()}`).join(", ") : "idle";
+  button.setAttribute("aria-label", `Activity, ${recording}${unseen.length ? `, ${unseen.length} new events` : ""}`);
   const panel = $("activity-panel");
   panel.hidden = !app.activityOpen;
   if (!app.activityOpen) return;
+
+  renderViewing();
   const list = $("activity-list");
   list.replaceChildren();
-  for (const mode of running) {
-    const rec = app.rec[mode];
-    const jump = h("button", { className: "jump", type: "button", title: "Open", dataset: { id: `act-go-${mode}` } }, modeNames[mode]);
+  const small = (id: string, className: string, label: string, title: string, enabled: boolean, action: () => void) => textButton(id, `small dither ${className}`, label, title, enabled, action);
+  const jumpTo = (route: Mode) => {
+    const jump = h("button", { className: "jump", type: "button", title: `Open ${routeNames[route]} · ${keysOf(route)}`, dataset: { id: `act-go-${route}` } });
+    jump.insertAdjacentHTML("beforeend", dotIcons[route]);
+    jump.append(routeNames[route]);
     jump.insertAdjacentHTML("beforeend", lineIcons.jump);
     jump.addEventListener("click", () => {
       closeActivity();
-      go(mode);
+      openScreen(route);
     });
+    return jump;
+  };
+  const state = (className: string, text: string) => h("span", { className: `state ${className}`, textContent: text });
+
+  for (const mode of running) {
+    const rec = app.rec[mode];
+    const waiting = rec.phase === "countdown" ? `Starts in ${rec.countdown} s` : rec.phase === "starting" ? "Starting" : rec.phase === "saving" ? "Saving the file" : "";
+    const readout = h(
+      "div",
+      { className: "readout" },
+      h("span", { className: "clock", id: `act-clock-${mode}`, textContent: clock(elapsed(mode)) }),
+      h(
+        "div",
+        { className: "what" },
+        h("span", { className: "facts", textContent: waiting || rec.facts }),
+        rec.startedAt > 0 && h("span", { className: "since", textContent: `Since ${timeOfDay(rec.startedAt)}` }),
+      ),
+      mode === "audio" && h("canvas", { className: "levels", id: "act-levels" }),
+    );
+    // A countdown fills its bar; the start and the save run a moving one.
+    let progress: HTMLElement | false = false;
+    if (rec.phase === "countdown") {
+      const total = Math.max(rec.countdown, app.snapshot?.countdownSeconds ?? rec.countdown, 1);
+      const fill = h("i");
+      fill.style.width = `${Math.round(((total - rec.countdown + 1) / (total + 1)) * 100)}%`;
+      progress = h("div", { className: "act-progress countdown" }, fill);
+    } else if (rec.phase === "starting" || rec.phase === "saving") progress = h("div", { className: "act-progress busy" }, h("i"));
+    let where: HTMLElement | false = false;
+    if (rec.file) {
+      where = h("button", { className: "where", type: "button", title: `${rec.file}\nShow in folder`, dataset: { id: `act-where-${mode}` } }, `‎${rec.file}`);
+      where.addEventListener("click", () => reveal(rec.file));
+    }
     list.append(
       h(
         "div",
-        { className: "act" },
-        jump,
-        h("span", { className: `state ${rec.phase}`, textContent: stateText(mode) }),
-        h("span", { className: "clock", id: `act-clock-${mode}`, textContent: clock(elapsed(mode)) }),
+        { className: `act dither ${rec.phase} ${mode === "audio" ? "cyan" : "green"}` },
+        jumpTo(mode),
+        state(rec.phase, stateText(mode)),
+        readout,
+        progress,
+        where,
         h(
           "div",
           { className: "act-buttons" },
-          textButton(`act-pause-${mode}`, "", rec.phase === "paused" ? "Resume" : "Pause", "", live(mode), () => void togglePause(mode)),
-          textButton(`act-stop-${mode}`, "save", "■ Save and stop", "", stoppable(mode), () => void stopRecording(mode)),
-          textButton(`act-discard-${mode}`, "", "Discard", "", stoppable(mode), () => askDiscard(mode)),
+          small(`act-pause-${mode}`, "", rec.phase === "paused" ? "Resume" : "Pause", `${rec.phase === "paused" ? "Resume" : "Pause"} · ${keysOf("pause")}`, live(mode), () => void togglePause(mode)),
+          mode === "audio" && small("act-clip", "", "Clip", `Save the audio since the last file as a clip · ${keysOf("clip")}`, live(mode), openClipName),
+          small(`act-stop-${mode}`, "save", rec.phase === "countdown" || rec.phase === "starting" ? "Cancel" : "■ Stop and save", `Stop and save · ${keysOf("stop")}`, stoppable(mode), () => void stopRecording(mode)),
+          small(`act-discard-${mode}`, "", "Discard", `Stop and delete what was recorded · ${keysOf("discard")}`, stoppable(mode), () => askDiscard(mode)),
         ),
       ),
     );
   }
-  if (!running.length) note(list, "Idle");
+
+  // The screen of a recorder that rests: what the next recording will be.
+  if (isRecorder(app.route) && !active(app.route)) {
+    const mode = app.route;
+    list.append(
+      h(
+        "div",
+        { className: `act dither idle ${mode === "audio" ? "cyan" : "green"}` },
+        jumpTo(mode),
+        state("idle", "READY"),
+        h("div", { className: "readout" }, h("span", { className: "clock", textContent: clock(0) }), h("div", { className: "what" }, h("span", { className: "facts", textContent: readyFacts(mode) }))),
+        h("div", { className: "act-buttons" }, small(`act-record-${mode}`, "go", "● Record", `Record · ${keysOf("record")}`, true, () => void startRecording(mode))),
+      ),
+    );
+  }
+
+  // Screenshots: the state, what happens after a capture, and the newest capture.
+  if (app.route === "screenshot" || shooting) {
+    const { shots, snapshot } = app;
+    const auto = Boolean(snapshot?.autoActive);
+    const blocked = shots.busy || Boolean(snapshot?.engineError);
+    const kind = captures.find((item) => item.kind === shotKind) ?? captures[0]!;
+    const last = shots.last;
+    const lastPath = last?.path ?? null;
+    const lastUrl = last?.url ?? null;
+    const facts = [`After capture: ${afterFacts()}`, auto && `every ${number(snapshot?.intervalSeconds ?? 5)} s`].filter(Boolean).join(" · ");
+    list.append(
+      h(
+        "div",
+        { className: `act dither shots ${shots.busy ? "countdown" : auto ? "paused" : "idle"} purple` },
+        jumpTo("screenshot"),
+        state(shots.busy ? "countdown" : auto ? "paused" : "idle", shots.busy ? "CAPTURING" : auto ? "AUTO" : "READY"),
+        h("div", { className: "readout" }, h("span", { className: "clock kind", textContent: kind.name }), h("div", { className: "what" }, h("span", { className: "facts", textContent: facts, title: facts }))),
+        shots.busy && h("div", { className: "act-progress busy" }, h("i")),
+        last !== null &&
+          h(
+            "div",
+            { className: `act-last${last.bad ? " bad" : ""}` },
+            h("span", { className: "text", textContent: last.text, title: last.text }),
+            h("span", { className: "when", textContent: timeOfDay(last.at) }),
+          ),
+        h(
+          "div",
+          { className: "act-buttons" },
+          small("act-shot-capture", "go", `Capture ${kind.short.toLowerCase()}`, `Capture ${kind.name.toLowerCase()}${hotkeyKeys(kind.hotkey) ? ` · ${hotkeyKeys(kind.hotkey)}` : ""}`, !blocked, () => void capture(kind.kind, delayArmed)),
+          lastPath !== null && small("act-shot-copy", "", "Copy image", "Copy the newest screenshot", true, () => void bridge.copyPicture(lastPath).then(() => say(`Copied ${baseName(lastPath)}`, "good"), fail)),
+          lastUrl !== null && small("act-shot-link", "", "Copy link", lastUrl, true, () => copyLink(lastUrl)),
+          lastPath !== null && small("act-shot-edit", "", "Edit", "Draw on the newest screenshot", !shots.busy, () => {
+            closeActivity();
+            editShot(lastPath);
+          }),
+          lastPath !== null && small("act-shot-reveal", "", "Show in folder", lastPath, true, () => reveal(lastPath)),
+          small("act-shot-auto", auto ? "save" : "", auto ? "■ Stop auto" : "Auto", auto ? "Stop auto capture" : `Capture every ${number(snapshot?.intervalSeconds ?? 5)} s`, !snapshot?.engineError, () => void toggleAuto()),
+        ),
+      ),
+    );
+  }
+
+  if (!list.childElementCount) {
+    const open = (route: Mode, label: string) =>
+      textButton(`act-open-${route}`, "small dither", label, `Open ${routeNames[route]} · ${keysOf(route)}`, true, () => {
+        closeActivity();
+        openScreen(route);
+      });
+    list.append(
+      h("p", { className: "note", textContent: "Nothing records now." }),
+      h("div", { className: "act-buttons" }, open("audio", "System audio"), open("video", "Screen capture"), open("screenshot", "Screenshot")),
+    );
+  }
+
+  const happenings = $("activity-events");
+  happenings.replaceChildren();
+  for (const one of events.list) {
+    const mark = one.tone === "bad" ? "✕" : one.tone === "good" ? "●" : "·";
+    const show = one.path && h("button", { className: "tiny", type: "button", textContent: "Show", title: `${one.path}\nShow in folder`, dataset: { id: `event-show-${one.id}` } });
+    if (show) show.addEventListener("click", () => reveal(one.path!));
+    happenings.append(
+      h(
+        "div",
+        { className: `event ${one.tone}${one.id > before ? " new" : ""}` },
+        h("span", { className: "mark", textContent: mark }),
+        h("span", { className: "text", textContent: one.text, title: one.text }),
+        h("span", { className: "when", textContent: timeOfDay(one.at) }),
+        show || h("span"),
+      ),
+    );
+  }
+  if (!events.list.length) note(happenings, "No events");
+  $<HTMLButtonElement>("events-clear").disabled = events.list.length === 0;
+}
+
+const toneOf: Record<Route, string> = { home: "", audio: "cyan", video: "green", screenshot: "purple" };
+
+/** The top of the activity panel: each open window, its screen, and what it shows. A click brings it forward. */
+function renderViewing(): void {
+  const holder = $("activity-viewing");
+  const views = Object.keys(windows.views).length ? windows.views : { [windows.label]: { route: app.route, ...viewing(app.route) } };
+  const labels = Object.keys(views).sort((a, b) => (a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b)));
+  holder.replaceChildren(
+    h("div", { className: "viewing-head", textContent: "Currently viewing" }),
+    ...labels.map((label) => {
+      const view = views[label]!;
+      const mine = label === windows.label;
+      const what = view.name || (view.route === "home" ? "Files and hotkeys" : "Nothing open");
+      const entry = h(
+        "button",
+        { className: `viewing dither ${toneOf[view.route]}${mine ? " mine" : ""}`, type: "button", title: `${view.path || what}${mine ? "" : "\nBring this window forward"}`, dataset: { id: `viewing-${label}` } },
+        h("span", { className: "viewing-screen" }, navNames[view.route]),
+        h("span", { className: "viewing-what", textContent: what }),
+        h("span", { className: "viewing-detail", textContent: [view.detail, mine ? "this window" : label === "main" ? "main window" : "own window"].filter(Boolean).join(" · ") }),
+      );
+      entry.querySelector(".viewing-screen")!.insertAdjacentHTML("afterbegin", dotIcons[view.route]);
+      entry.addEventListener("click", () => {
+        closeActivity();
+        if (!mine) void bridge.focusWindow(label).catch(fail);
+      });
+      return entry;
+    }),
+  );
+}
+
+function clearEvents(): void {
+  events.list = [];
+  renderActivity();
 }
 
 function closeActivity(): void {
@@ -866,22 +1707,180 @@ function toggleActivity(): void {
   if (app.activityOpen) $("activity").focus();
 }
 
+/** Opens one page of a dock, and the dock itself when it is folded. */
+function openDockPane(rootId: string, key: string, pane: string): void {
+  docks[key] = pane;
+  try {
+    localStorage.setItem("record.docks", JSON.stringify(docks));
+  } catch {
+    // The choice lasts for this run only.
+  }
+  if (folded(rootId)) setFolded(rootId, false);
+  else render();
+}
+
+interface Step {
+  id: string;
+  label: string;
+  on: boolean;
+  title: string;
+  run: () => void;
+}
+
+/** The steps of a screen, in order: make the recording first, then edit it. */
+function steps(list: Step[]): HTMLElement {
+  const group = h("div", { className: "steps", role: "group", ariaLabel: "Steps" });
+  list.forEach((step, index) => {
+    if (index) group.append(h("span", { className: "step-arrow", textContent: "›" }));
+    const button = h("button", { className: `step${step.on ? " on" : ""}`, type: "button", title: step.title, dataset: { id: step.id } }, h("span", { className: "step-num", textContent: String(index + 1) }), h("span", { textContent: step.label }));
+    if (step.on) button.setAttribute("aria-current", "step");
+    button.addEventListener("click", step.run);
+    group.append(button);
+  });
+  return group;
+}
+
+/** A round button of the top bar. The circle is the whole hit area. */
+function roundButton(id: string, className: string, icon: string, title: string, enabled: boolean, action: () => void): HTMLButtonElement {
+  const button = h("button", { className: `round ${className}`, type: "button", title, disabled: !enabled, dataset: { id } });
+  button.innerHTML = icon;
+  button.setAttribute("aria-label", title.split(" · ")[0] ?? title);
+  button.addEventListener("click", action);
+  return button;
+}
+
+/** What the video records: the display or the region, and its size. */
+function videoSource(): string {
+  const { video } = app;
+  const where = video.useRegion && video.region ? "Region" : `Display ${video.monitor + 1}`;
+  const facts = app.rec.video.facts.replace(/ H\.264 AAC$/, "").replace(/(\d+)x(\d+)/, "$1×$2");
+  return facts ? `${where} · ${facts}` : where;
+}
+
+/** The left of the top bar while a recording runs: its state, what it records, and since when. */
+function recordingLine(mode: Recorder): HTMLElement {
+  const rec = app.rec[mode];
+  const labels: Record<Phase, string> = { idle: "Ready", starting: "Starting", countdown: `Starts in ${rec.countdown}`, rec: "Rec", paused: "Paused", saving: "Saving" };
+  const what = mode === "audio" ? `System audio${rec.facts ? ` · ${rec.facts}` : ""}` : videoSource();
+  return h(
+    "div",
+    { className: `rec-line ${rec.phase}` },
+    h("i", { className: "live-dot" }),
+    h("b", { className: "rec-state", textContent: labels[rec.phase].toUpperCase() }),
+    h("span", { className: "rec-what", textContent: what, title: rec.file }),
+    rec.startedAt > 0 && h("span", { className: "rec-since", textContent: `since ${timeOfDay(rec.startedAt)}` }),
+  );
+}
+
+/**
+ * The top bar of a recorder: the steps or the state of the recording at the
+ * left, and at the right one big round button that records, and stops and
+ * saves while a recording runs, with a small pause button beside it.
+ */
 function renderTransport(mode: Recorder): void {
   const rec = app.rec[mode];
   const phase = rec.phase;
-  const box = sourceBox();
-  const ready = mode === "audio" ? "MP3 320 kbps" : box ? `${box.width}x${box.height} ${app.video.fps} fps H.264 AAC` : `${app.video.fps} fps H.264 AAC`;
-  const parts: (Node | false)[] = [
-    h("span", { className: `state ${phase}`, textContent: stateText(mode) }),
-    h("span", { className: "clock", id: `clock-${mode}`, textContent: clock(elapsed(mode)) }),
-    h("span", { className: "facts", textContent: rec.facts || ready }),
-    textButton(`record-${mode}`, "go", "● Record", keysOf("record"), phase === "idle", () => void startRecording(mode)),
-    textButton(`pause-${mode}`, "", phase === "paused" ? "Resume" : "Pause", keysOf("pause"), live(mode), () => void togglePause(mode)),
-    mode === "audio" && textButton("clip-audio", "", "Clip", keysOf("clip"), live(mode), openClipName),
-    textButton(`stop-${mode}`, "save", "■ Save and stop", keysOf("stop"), stoppable(mode), () => void stopRecording(mode)),
-    textButton(`discard-${mode}`, "", "Discard", keysOf("discard"), stoppable(mode), () => askDiscard(mode)),
-  ];
-  $(`transport-${mode}`).replaceChildren(...parts.filter((part): part is Node => part !== false));
+  // The audio workspace has its own transport: the top bar only says what
+  // records while a take runs, and is gone the rest of the time.
+  if (mode === "audio") {
+    const bar = $("transport-audio");
+    bar.hidden = phase === "idle";
+    bar.replaceChildren(...(phase === "idle" ? [] : [h("div", { className: "tr-left" }, recordingLine(mode))]));
+    return;
+  }
+  const left = h("div", { className: "tr-left" });
+  if (phase === "idle") {
+    // The project that each take lands in, and what the next take records.
+    left.append(projectLine(), h("span", { className: "tr-hint", textContent: videoSource() }));
+  } else left.append(recordingLine(mode));
+
+  const right = h("div", { className: "tr-right" });
+  if (live(mode) || phase === "saving") right.append(h("span", { className: `tr-clock ${phase}`, id: `clock-${mode}`, textContent: clock(elapsed(mode)) }));
+  if (live(mode)) {
+    const paused = phase === "paused";
+    right.append(roundButton(`pause-${mode}`, paused ? "pause resume" : "pause", paused ? roundIcons.resume : roundIcons.pause, `${paused ? "Resume" : "Pause"} · ${keysOf("pause")}`, true, () => void togglePause(mode)));
+  }
+  const core = '<span class="core" aria-hidden="true"></span>';
+  if (phase === "idle") right.append(projectActions(), roundButton(`record-${mode}`, "big record", core, `Record · ${keysOf("record")}`, true, () => void startRecording(mode)));
+  else if (phase === "countdown" || phase === "starting") {
+    const label = phase === "countdown" ? `<span class="count" aria-hidden="true">${rec.countdown}</span>` : core;
+    right.append(roundButton(`stop-${mode}`, `big ${phase}`, label, `Cancel the start · ${keysOf("stop")}`, true, () => void stopRecording(mode)));
+  } else if (phase === "saving") right.append(roundButton(`stop-${mode}`, "big saving", core, "Saving the file", false, () => undefined));
+  else right.append(roundButton(`stop-${mode}`, `big stop ${phase}`, core, `Stop and save · ${keysOf("stop")}`, true, () => void stopRecording(mode)));
+
+  const parts: HTMLElement[] = [left];
+  parts.push(right);
+  $(`transport-${mode}`).replaceChildren(...parts);
+}
+
+const deckSvg = (body: string, solid = false) =>
+  `<svg class="deck-ic${solid ? " solid" : ""}" viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+const roundIcons = {
+  pause: deckSvg('<path d="M4.5 3h2.5v10H4.5zM9 3h2.5v10H9z"/>', true),
+  resume: deckSvg('<path d="M5 2.5l8.5 5.5L5 13.5z"/>', true),
+  clip: deckSvg('<circle cx="4.5" cy="4.5" r="2"/><circle cx="4.5" cy="11.5" r="2"/><path d="M6.2 5.6L14 12M6.2 10.4L14 4"/>'),
+};
+
+// ---- The panel under the audio tracks. ----
+
+/** The icons of the tabs of the panel under the audio tracks. */
+const popIcons = {
+  spectrum: deckSvg('<path d="M2.5 13.5v-3M5.5 13.5v-7M8.5 13.5v-9M11.5 13.5v-5M14 13.5v-2"/>'),
+  mixer: deckSvg('<path d="M4 2v12M8 2v12M12 2v12"/><path d="M2.5 10h3M6.5 5h3M10.5 8h3"/>'),
+  levels: deckSvg('<path d="M3 14V8M6.5 14V4M10 14V6.5M13.5 14V2.5"/>'),
+};
+
+/** Lets the top edge of the panel under the audio tracks drag its height. */
+function setupAudioGrip(): void {
+  const grip = $("audio-grip");
+  const view = $("audio");
+  const fallback = 250;
+  const apply = (height: number) => {
+    // Hidden, the screen has no height yet: only the lower limit applies then.
+    // The workspace above keeps room for its toolbar, a track, the overview and the selection bar.
+    const most = view.clientHeight ? Math.max(180, view.clientHeight - 330) : Infinity;
+    const value = Math.round(Math.min(most, Math.max(180, height)));
+    view.style.setProperty("--audio-bottom", `${value}px`);
+    return value;
+  };
+  let height = Number(localStorage.getItem("record.audioBottom")) || fallback;
+  apply(height);
+  const keep = () => {
+    try {
+      localStorage.setItem("record.audioBottom", String(height));
+    } catch {
+      // The height lasts for this run only.
+    }
+  };
+  let drag: { y: number; height: number } | null = null;
+  grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    drag = { y: event.clientY, height: $("audio-dock").getBoundingClientRect().height };
+    grip.classList.add("dragging");
+  });
+  grip.addEventListener("pointermove", (event) => {
+    if (drag) height = apply(drag.height + drag.y - event.clientY);
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    grip.classList.remove("dragging");
+    keep();
+  };
+  grip.addEventListener("pointerup", end);
+  grip.addEventListener("pointercancel", end);
+  grip.addEventListener("dblclick", () => {
+    height = apply(fallback);
+    keep();
+  });
+  grip.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    height = apply(height + (event.key === "ArrowUp" ? 20 : -20));
+    keep();
+  });
 }
 
 function renderHome(): void {
@@ -910,6 +1909,18 @@ function renderHome(): void {
     (view) => setView("recent", view),
   );
   $("card-format").textContent = app.snapshot?.format ?? "PNG";
+
+  // The library at a glance: how much of each there is, and the space it takes.
+  const stat = (tone: string, value: string, label: string, title: string) => h("div", { className: `home-stat ${tone}`, title }, h("b", { textContent: value }), h("span", { textContent: label }));
+  const count = (mode: "audio" | "video" | "screenshot") => app.files[mode].length;
+  const bytes = (["audio", "video", "screenshot"] as const).flatMap((mode) => app.files[mode]).reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0);
+  const space = bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(bytes / 1e6))} MB`;
+  $("home-stats").replaceChildren(
+    stat("cyan", String(count("audio")), "Audio", "Audio recordings in the audio folder"),
+    stat("green", String(count("video")), "Videos", "Videos in the video folder"),
+    stat("purple", String(count("screenshot")), "Shots", "Screenshots in the screenshot folder"),
+    stat("", space, "On disk", "The space the three folders take"),
+  );
 
   const hotkeys = $("hotkeys");
   hotkeys.replaceChildren();
@@ -961,12 +1972,21 @@ function audioItems(): Item[] {
 }
 
 function renderAudio(): void {
+  placeMixer();
   renderTransport("audio");
+  // The panels that the user shows or hides.
+  const view = $("audio");
+  view.classList.toggle("scopes-live", active("audio"));
+
   const items = audioItems();
   const picked = items.some((item) => item.path === app.picked.audio) ? app.picked.audio : null;
   app.picked.audio = picked;
   const save = app.saves.find((one) => one.path === picked);
   $("audio-files-title").textContent = `Recordings · ${items.length}`;
+  $("audio-files-count").textContent = String(items.length);
+  $("audio-mixer-count").textContent = mixCount();
+  renderDock($("audio-dock"), "audio", ["recordings", "mixer", "chain", "levels", "history", "spectrum"], "mixer");
+  showWorkspace();
   browser(
     "audio",
     items,
@@ -977,149 +1997,380 @@ function renderAudio(): void {
       render();
     },
     (item) => {
-      const clip = app.saves.find((one) => one.path === item.path);
-      if (clip?.editable) void openClipEditor(clip);
-      else void bridge.openFile(item.path).catch(fail);
+      // A double click opens the recording as the project.
+      editAudio(item.path);
     },
+    { emptyHint: "Record, and the files show here" },
   );
   renderTools(
     $("audio-tools"),
-    fileActions(picked, [{ id: "edit", label: "Trim", icon: lineIcons.edit, enabled: Boolean(save?.editable), run: () => save && void openClipEditor(save) }]),
+    fileActions(picked, [
+      { id: "edit", label: "Open as the project", icon: lineIcons.edit, enabled: Boolean(picked), run: () => picked && editAudio(picked) },
+      { id: "import", label: "Import as a new track", icon: lineIcons.open, enabled: Boolean(picked), run: () => picked && importIntoWorkspace(picked) },
+      { id: "trim", label: "Quick trim", icon: lineIcons.trim, enabled: Boolean(save?.editable), run: () => save && void openClipEditor(save) },
+    ]),
     app.ui.views.audio,
     (view) => setView("audio", view),
   );
 }
 
-function renderVideo(): void {
-  renderTransport("video");
-  const { video } = app;
-  const idle = !active("video");
-  const editing = videoEditorInfo();
-  $("video").classList.toggle("editing", editing !== null);
-  const sources = $("sources");
-  sources.replaceChildren();
-  const fromMonitor = (index: number) => !video.useRegion && index === video.monitor;
-  for (const monitor of app.monitors) {
-    row(sources, {
-      id: `monitor-${monitor.index}`,
-      name: `Display ${monitor.index + 1} · ${monitor.width}x${monitor.height}`,
-      value: monitor.primary ? "primary" : "",
-      selected: fromMonitor(monitor.index),
-      off: !idle && !fromMonitor(monitor.index),
-      action: () => {
-        if (active("video")) return;
-        video.monitor = monitor.index;
-        video.useRegion = false;
-        video.picture?.close();
-        video.picture = null;
-        render();
-      },
+/** The page in the place of the viewer: the picture, or the audio sources. */
+let pictureView: "viewer" | "audio" = (() => {
+  try {
+    return localStorage.getItem("record.pictureView") === "audio" ? "audio" : "viewer";
+  } catch {
+    return "viewer";
+  }
+})();
+
+/** Puts the one mixer console where it shows: the video Audio sources page, or the audio screen. */
+function placeMixer(): void {
+  const panel = mixerPanel();
+  const target = $(app.route === "video" ? "audio-sources" : "audio-mixer");
+  if (panel.parentElement !== target) target.append(panel);
+}
+
+/** Shows the picked page of the viewer panel and marks its tab. */
+function renderPictureTabs(): void {
+  const audio = pictureView === "audio";
+  for (const tab of document.querySelectorAll<HTMLElement>(".picture-tabs .dock-tab")) tab.setAttribute("aria-selected", String(tab.dataset.view === pictureView));
+  $("audio-sources").hidden = !audio;
+  document.querySelector<HTMLElement>("#video .picture > .body.viewer")!.hidden = audio;
+  $("video").classList.toggle("sound-page", audio);
+  if (audio) placeMixer();
+}
+
+function setupPictureTabs(): void {
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>(".picture-tabs .dock-tab")];
+  const open = (view: "viewer" | "audio") => {
+    pictureView = view;
+    try {
+      localStorage.setItem("record.pictureView", view);
+    } catch {
+      // The choice lasts for this run.
+    }
+    render();
+  };
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => open(tab.dataset.view === "audio" ? "audio" : "viewer"));
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const next = pictureView === "audio" ? "viewer" : "audio";
+      open(next);
+      tabs.find((one) => one.dataset.view === next)?.focus();
     });
   }
-  row(sources, {
-    id: "source-region",
-    name: "Region",
-    value: video.region ? `${video.region.width}x${video.region.height}` : "select",
-    selected: video.useRegion,
-    off: !idle && !video.useRegion,
-    action: () => void pickRegion(),
-  });
-  const settings = $("video-settings");
-  settings.replaceChildren();
-  row(settings, {
-    id: "fps",
-    name: "Frame rate",
-    value: `${video.fps} fps`,
-    off: !idle,
-    action: () => {
-      video.fps = video.fps === 60 ? 30 : 60;
-      render();
-    },
-  });
-  row(settings, { id: "video-codec", name: "Video", value: "H.264 · 20 Mbps" });
-  row(settings, { id: "audio-codec", name: "Audio", value: "AAC · 192 kbps" });
-  const source = video.useRegion && video.region ? `Region ${video.region.width}x${video.region.height}` : `Display ${video.monitor + 1}`;
-  $("picture-title").textContent = `Viewer · ${editing ? editing.name : source}`;
-  $("desktop-empty").hidden = !video.problem || editing !== null;
-  $("timeline-empty").hidden = editing !== null;
-  if (!editing) $("editor-range").textContent = "Timeline";
+}
 
-  // The media pool: a click opens a recording in the viewer and the timeline.
-  const picked = editing?.path ?? null;
-  $("video-files-title").textContent = `Media pool · ${app.files.video.length}`;
-  browser(
-    "video",
-    app.files.video.map(toItem),
-    picked,
-    "No recordings",
-    (item) => {
-      if (item.path !== picked) void openVideoEditor(item.path);
-    },
-    () => undefined,
+function renderVideo(): void {
+  renderPictureTabs();
+  renderTransport("video");
+  const { video } = app;
+  // One page: the viewer shows the live screen, a file, or the timeline; the
+  // timeline of the project stays under it in every mode.
+  const editing = !liveViewer();
+  $("video").classList.toggle("editing", editing);
+  // The source map, the region, and the output settings.
+  renderLiveSide();
+  const source = video.useRegion && video.region ? `Region ${video.region.width}x${video.region.height}` : `Display ${video.monitor + 1}`;
+  $("picture-title").textContent = editing ? "Viewer" : `Viewer · ${source}`;
+  const sourceCount = mixSourceCount();
+  $("audio-sources-count").textContent = sourceCount ? String(sourceCount) : "";
+  $("desktop-empty").hidden = !video.problem || editing;
+  renderDock($("dock"), editing ? "video-edit" : "video-live", editing ? ["inspector", "media", "history"] : ["source", "layers", "output", "media"], editing ? "inspector" : "source");
+  // The media pool, the timeline, the inspector and the history draw themselves.
+  renderVideoEditor();
+}
+
+/**
+ * The top bar of the screenshot screen: the steps at the left, and at the
+ * right one big capture button that takes the last kind of capture again.
+ * The kinds and the timing live in the Capture page of the dock.
+ */
+function renderShotTransport(blocked: boolean): void {
+  const { shots, snapshot } = app;
+  const auto = Boolean(snapshot?.autoActive);
+  const delay = number(snapshot?.delaySeconds ?? 3);
+  const kind = captures.find((item) => item.kind === shotKind) ?? captures[0]!;
+  const file = pickedShot();
+  const left = h(
+    "div",
+    { className: "tr-left" },
+    steps([
+      { id: "step-capture", label: "Capture", on: true, title: "Pick the kind and the timing in the Capture panel", run: () => openDockPane("shot-dock", "screenshot", "capture") },
+      { id: "step-edit-shot", label: "Edit", on: false, title: file ? `Draw on ${file.name}` : "Capture a screenshot first", run: () => file && !shots.busy && editShot(file.path) },
+    ]),
+    h("span", {
+      className: "tr-hint",
+      textContent: shots.busy ? "Capturing…" : auto ? `Auto capture every ${number(snapshot?.intervalSeconds ?? 5)} s` : `After capture: ${afterFacts()}`,
+    }),
   );
-  renderTools($("video-tools"), fileActions(picked), app.ui.views.video, (view) => setView("video", view));
-  if (editing) showVideoEditor();
+  // The kind of the next capture: a click opens the Capture page to change it.
+  const pick = h("button", { className: `tr-kind${delayArmed ? " armed" : ""}`, type: "button", title: "Change what the button captures", dataset: { id: "shot-kind" } });
+  pick.insertAdjacentHTML("beforeend", shotIcons[kind.kind]);
+  pick.append(h("span", { textContent: delayArmed ? `${kind.short} · ${delay} s` : kind.short }));
+  pick.addEventListener("click", () => openDockPane("shot-dock", "screenshot", "capture"));
+  const keys = hotkeyKeys(kind.hotkey);
+  const what = delayArmed ? `Capture ${kind.name.toLowerCase()} after ${delay} s` : `Capture ${kind.name.toLowerCase()}`;
+  const big = roundButton("shot-capture", `big capture${shots.busy ? " busy" : ""}`, shotIcons.aperture, keys ? `${what} · ${keys}` : what, !blocked, () => void capture(kind.kind, delayArmed));
+  $("transport-shot").replaceChildren(left, h("div", { className: "tr-right" }, pick, big));
+}
+
+/** Whether the captures wait the delay first. */
+let delayArmed = false;
+const shotIcons: Record<CaptureKind | "delay" | "auto" | "aperture", string> = {
+  region: deckSvg('<path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3"/><path d="M5.5 5.5h5v5h-5z" stroke-dasharray="1.5 1.5"/>'),
+  fullscreen: deckSvg('<rect x="1.5" y="2" width="13" height="9.5" rx="1"/><path d="M5.5 14.5h5M8 11.5v3M4 6.5V4.5h2.5M12 7V9h-2.5"/>'),
+  window: deckSvg('<rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2 6h12"/><path d="M4 4.5h.01M5.7 4.5h.01M7.4 4.5h.01" stroke-width="1.8"/>'),
+  monitor: deckSvg('<rect x="1.5" y="2" width="13" height="9.5" rx="1"/><path d="M5.5 14.5h5M8 11.5v3"/><path d="M6.5 4.5l4 2.2-1.8.5-.8 1.8z"/>'),
+  last: deckSvg('<path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3"/><path d="M10.4 9.4A2.6 2.6 0 1 1 10.5 6.4M10.6 4.6v2h-2"/>'),
+  delay: deckSvg('<circle cx="8" cy="9" r="5.5"/><path d="M8 6v3l2 1.5M6.5 1.5h3"/>'),
+  auto: deckSvg('<path d="M13 6.5A5.5 5.5 0 0 0 3 5M3 2v3h3M3 9.5A5.5 5.5 0 0 0 13 11M13 14v-3h-3"/>'),
+  aperture: deckSvg('<circle cx="8" cy="8" r="6"/><path d="M8 2l2.2 5M14 8l-5 2.2M8 14l-2.2-5M2 8l5-2.2"/>'),
+};
+const afterIcons = {
+  copy: deckSvg('<rect x="3.5" y="2.5" width="9" height="11.5" rx="1"/><path d="M6 2.5V1.5h4v1M6 7h4M6 9.5h4M6 12h2"/>'),
+  save: deckSvg('<path d="M8 1.5v8M5 6.5l3 3 3-3"/><path d="M2 9.5v4h12v-4"/>'),
+  upload: deckSvg('<path d="M4.5 11.5H4a3 3 0 0 1-.4-6A4 4 0 0 1 11.4 5 3 3 0 0 1 12 11.5h-.5"/><path d="M8 14V8M5.8 10L8 7.8 10.2 10"/>'),
+  edit: deckSvg('<path d="M2.5 13.5l1-3.2 7.3-7.3 2.2 2.2-7.3 7.3z"/><path d="M9.5 4.3l2.2 2.2"/>'),
+  format: deckSvg('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3"/><path d="M5.5 9h5M5.5 11.5h3"/>'),
+  destination: deckSvg('<path d="M6.5 9.5l3-3"/><path d="M7.5 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M8.5 11.5l-1 1A2.5 2.5 0 0 1 4 9l1-1"/>'),
+};
+
+interface Opt {
+  id: string;
+  icon: string;
+  name: string;
+  sub?: string;
+  /** A switch: on or off. Leave it out for an action. */
+  on?: boolean;
+  value?: string;
+  keys?: string;
+  /** The choice that the big button takes. */
+  current?: boolean;
+  off?: boolean;
+  title?: string;
+  run: () => void;
+}
+
+/** One option of a dock page: an icon, a name with a line under it, and a switch, a value or keys. */
+function option(parent: HTMLElement, choice: Opt): void {
+  const button = h("button", {
+    className: `opt${choice.current ? " current" : ""}${choice.on ? " on" : ""}`,
+    type: "button",
+    disabled: Boolean(choice.off),
+    title: choice.title ?? "",
+    dataset: { id: choice.id },
+  });
+  const icon = h("span", { className: "opt-ic" });
+  icon.innerHTML = choice.icon;
+  button.append(icon, h("span", { className: "opt-text" }, h("span", { className: "opt-name", textContent: choice.name }), choice.sub !== undefined && h("span", { className: "opt-sub", textContent: choice.sub })));
+  if (choice.on !== undefined) {
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-checked", String(choice.on));
+    button.append(h("span", { className: "switch" }, h("i")));
+  } else if (choice.value !== undefined) button.append(h("span", { className: "opt-val", textContent: choice.value }));
+  else if (choice.keys) button.append(h("kbd", { textContent: choice.keys }));
+  else button.append(h("span"));
+  if (choice.current) button.setAttribute("aria-current", "true");
+  button.addEventListener("click", choice.run);
+  parent.append(button);
+}
+
+function optionHead(parent: HTMLElement, title: string, hint = ""): void {
+  parent.append(h("div", { className: "opt-head" }, h("span", { textContent: title }), hint && h("span", { className: "opt-hint", textContent: hint })));
+}
+
+/** The facts of the selected screenshot, over the bottom of the preview. */
+function renderShotInfo(): void {
+  const { shots } = app;
+  const file = pickedShot();
+  const info = $("shot-info");
+  info.replaceChildren();
+  if (!file) return;
+  const meta = shots.meta.get(file.path);
+  const bitmap = shots.shown === file.path ? shots.bitmap : null;
+  const width = meta?.width ?? bitmap?.width ?? 0;
+  const height = meta?.height ?? bitmap?.height ?? 0;
+  const fact = (label: string, value: Node | string, className = "") =>
+    info.append(h("span", { className: `fact ${className}` }, h("span", { className: "label", textContent: label }), value));
+  fact("Size", width && height ? `${width}×${height}` : "…");
+  if (file.sizeBytes) fact("File", size(file.sizeBytes));
+  fact("Format", extension(file.name).toUpperCase() || "image");
+  if (meta && meta.hdrNits !== null) fact("HDR", `${Math.round(meta.hdrNits)} nits`, "hdr");
+  fact("Taken", h("span", { textContent: stamp(file.modifiedMs), title: ago(file.modifiedMs) }));
+  if (meta?.url) {
+    const url = meta.url;
+    const link = h("button", { className: "link", type: "button", textContent: url, title: "Copy link", dataset: { id: "shot-link" } });
+    link.addEventListener("click", () => copyLink(url));
+    fact("Link", link, "url");
+  }
 }
 
 function renderScreenshot(): void {
   const snapshot = app.snapshot;
   const { shots } = app;
+  const blocked = shots.busy || Boolean(snapshot?.engineError);
+  renderShotTransport(blocked);
+
+  // The Capture page: what to capture, then when.
+  const delay = number(snapshot?.delaySeconds ?? 3);
+  const interval = number(snapshot?.intervalSeconds ?? 5);
+  const auto = Boolean(snapshot?.autoActive);
   const menu = $("capture-menu");
   menu.replaceChildren();
+  optionHead(menu, "Capture", "a click captures");
+  const subs: Record<CaptureKind, string> = {
+    region: "Drag a rectangle on the screen",
+    fullscreen: "Every display at once",
+    window: "The window in front",
+    monitor: "The display under the pointer",
+    last: "The same rectangle as last time",
+  };
   for (const item of captures) {
-    row(menu, { id: `capture-${item.kind}`, name: item.name, value: hotkeyKeys(item.hotkey), off: shots.busy, action: () => void capture(item.kind) });
+    const keys = hotkeyKeys(item.hotkey);
+    option(menu, {
+      id: `shot-${item.kind}`,
+      icon: shotIcons[item.kind],
+      name: item.name,
+      sub: subs[item.kind],
+      keys,
+      current: item.kind === shotKind,
+      off: blocked,
+      title: `${delayArmed ? `${item.name} after ${delay} s` : `Capture ${item.name.toLowerCase()}`}${item.kind === shotKind ? "\nThe big capture button takes this one" : ""}`,
+      run: () => void capture(item.kind, delayArmed),
+    });
   }
-  menu.append(h("div", { className: "gap" }));
-  const delay = number(snapshot?.delaySeconds ?? 3);
-  row(menu, { id: "delay-region", name: `Region after ${delay} s`, off: shots.busy, action: () => void capture("region", true) });
-  row(menu, { id: "delay-full", name: `Fullscreen after ${delay} s`, off: shots.busy, action: () => void capture("fullscreen", true) });
-  menu.append(h("div", { className: "gap" }));
-  row(menu, {
-    id: "auto",
-    name: `Auto capture every ${number(snapshot?.intervalSeconds ?? 5)} s`,
-    dot: Boolean(snapshot?.autoActive),
-    action: () => void toggleAuto(),
+  optionHead(menu, "Timing");
+  option(menu, {
+    id: "shot-delayed",
+    icon: shotIcons.delay,
+    name: "Delay",
+    sub: delayArmed ? `Each capture waits ${delay} s` : `Wait ${delay} s before a capture`,
+    on: delayArmed,
+    off: blocked,
+    run: () => {
+      delayArmed = !delayArmed;
+      render();
+    },
+  });
+  option(menu, {
+    id: "shot-auto",
+    icon: shotIcons.auto,
+    name: "Auto capture",
+    sub: auto ? `Running · every ${interval} s` : `Capture every ${interval} s`,
+    on: auto,
+    off: Boolean(snapshot?.engineError),
+    run: () => void toggleAuto(),
   });
   if (snapshot?.engineError) note(menu, `Screenshot engine failed: ${snapshot.engineError}`);
 
+  // The After page: what happens to each capture.
   const after = $("after-menu");
   after.replaceChildren();
   if (snapshot) {
-    row(after, { id: "flag-copy", name: "Copy", dot: snapshot.copy, action: () => toggleFlag("copy") });
-    row(after, { id: "flag-save", name: "Save", value: snapshot.format, dot: snapshot.save, action: () => toggleFlag("save") });
-    row(after, { id: "flag-upload", name: "Upload", dot: snapshot.upload, action: () => toggleFlag("upload") });
-    row(after, { id: "destination", name: "Destination", value: snapshot.destination ?? "none", title: keysOf("destination"), action: openDestinations });
-  }
-
-  const history = $("history");
-  history.replaceChildren();
-  app.files.screenshot.forEach((file, index) => {
-    row(history, {
-      id: `shot-${file.path}`,
-      name: file.name,
-      value: stamp(file.modifiedMs),
-      selected: index === shots.picked,
-      action: () => {
-        shots.picked = index;
+    optionHead(after, "After capture");
+    option(after, { id: "flag-copy", icon: afterIcons.copy, name: "Copy to clipboard", sub: "Paste it anywhere", on: snapshot.copy, run: () => toggleFlag("copy") });
+    option(after, { id: "flag-save", icon: afterIcons.save, name: "Save to folder", sub: snapshot.folder, on: snapshot.save, title: snapshot.folder, run: () => toggleFlag("save") });
+    option(after, { id: "flag-upload", icon: afterIcons.upload, name: "Upload", sub: snapshot.destination ? `To ${snapshot.destination}` : "Pick a destination first", on: snapshot.upload, run: () => toggleFlag("upload") });
+    option(after, {
+      id: "flag-edit",
+      icon: afterIcons.edit,
+      name: "Open the editor",
+      sub: "Draw on each new screenshot",
+      on: app.ui.editAfterCapture,
+      run: () => {
+        app.ui.editAfterCapture = !app.ui.editAfterCapture;
+        saveUi();
         render();
       },
     });
-  });
-  $("history-title").textContent = `History · ${app.files.screenshot.length}`;
+    optionHead(after, "File");
+    const formats = snapshot.formats.length ? snapshot.formats : [snapshot.format];
+    option(after, {
+      id: "format",
+      icon: afterIcons.format,
+      name: "Format",
+      sub: "Click for the next one",
+      value: snapshot.format,
+      run: () => {
+        const next = formats[(formats.indexOf(snapshot.format) + 1) % formats.length] ?? snapshot.format;
+        if (next !== snapshot.format) void change(bridge.setSetting("format", next));
+      },
+    });
+    option(after, { id: "destination", icon: afterIcons.destination, name: "Upload destination", sub: keysOf("destination"), value: snapshot.destination ?? "none", run: openDestinations });
+  }
+
+  // The browser and the preview show the same selection.
+  const files = app.files.screenshot;
   const file = pickedShot();
-  $("preview-title").textContent = file?.name ?? "Preview";
-  $("shot-empty").textContent = "No screenshots";
-  const action = (id: string, label: string, run: () => void) => textButton(id, "", label, "", Boolean(file), run);
-  $("shot-actions").replaceChildren(
-    action("shot-edit", "Edit", () => void withShot(bridge.editScreenshot, "")),
-    action("shot-copy", "Copy image", () => void withShot(bridge.copyPicture, "Copied {}")),
-    action("shot-reveal", "Show in folder", () => void withShot(bridge.reveal, "")),
-    action("shot-open", "Open", () => void withShot(bridge.openFile, "")),
-    action("shot-delete", "Delete", () => {
-      const picked = pickedShot();
-      if (picked) void removeFile(picked.path);
-    }),
+  const picked = file?.path ?? null;
+  const open = (path: string) => void bridge.openFile(path).catch(fail);
+  const copy = (path: string) => void bridge.copyPicture(path).then(() => say(`Copied ${baseName(path)}`, "good"), fail);
+  $("shot-files-title").textContent = `Screenshots · ${files.length}`;
+  $("shot-files-count").textContent = String(files.length);
+  renderDock($("shot-dock"), "screenshot", ["files", "capture", "after"], "files");
+  const region = hotkeyKeys("region");
+  browser(
+    "screenshot",
+    files.map((one) => ({ ...toItem(one), sizeBytes: one.sizeBytes || null })),
+    picked,
+    "No screenshots yet",
+    (item) => {
+      shots.picked = item.path;
+      render();
+    },
+    (item) => open(item.path),
+    { emptyHint: region ? `Press ${region} or the capture button` : "Press the capture button at the top right" },
   );
+  renderTools(
+    $("screenshot-tools"),
+    fileActions(picked, [
+      { id: "open", label: "Open", icon: lineIcons.open, enabled: picked !== null, keys: "Enter", run: () => picked && open(picked) },
+      { id: "edit", label: "Edit", icon: lineIcons.edit, enabled: picked !== null && !shots.busy, run: () => picked && editShot(picked) },
+      { id: "copy", label: "Copy image", icon: fileIcons.copy, enabled: picked !== null, run: () => picked && copy(picked) },
+    ]),
+    app.ui.views.screenshot,
+    (view) => setView("screenshot", view),
+  );
+
+  // The preview: the picture fills the panel; its facts lie over its foot and
+  // what to do with it sits in its top edge.
+  const preview = $("shot-preview");
+  preview.classList.toggle("busy", shots.busy);
+  $("preview-title").textContent = file ? file.name : "Preview";
+  // The place of the shown screenshot in the order of the browser, which may be sorted.
+  const at = shotOrder().indexOf(picked ?? "");
+  const url = file ? shots.meta.get(file.path)?.url : null;
+  renderTools(
+    $("preview-tools"),
+    [
+      { id: "edit", label: "Edit: draw on the screenshot", icon: lineIcons.edit, enabled: picked !== null && !shots.busy, run: () => picked && editShot(picked) },
+      { id: "copy", label: "Copy image", icon: fileIcons.copy, enabled: picked !== null, run: () => void withShot(bridge.copyPicture, "Copied {}") },
+      ...(url ? [{ id: "link", label: "Copy link", icon: afterIcons.destination, enabled: true, run: () => copyLink(url) }] : []),
+      { id: "open", label: "Open", icon: lineIcons.open, enabled: picked !== null, keys: "Enter", run: () => void withShot(bridge.openFile, "") },
+      { id: "reveal", label: "Show in folder", icon: lineIcons.folder, enabled: picked !== null, run: () => void withShot(bridge.reveal, "") },
+      { id: "delete", label: "Delete", icon: lineIcons.trash, enabled: picked !== null, keys: "Delete", run: () => picked && askRemove(picked) },
+      { id: "newer", label: "Previous", icon: fileIcons.up, enabled: at > 0, run: () => stepShot(-1) },
+      { id: "older", label: "Next", icon: fileIcons.down, enabled: at >= 0 && at < files.length - 1, run: () => stepShot(1) },
+    ],
+    null,
+    () => undefined,
+  );
+  $("preview-count").textContent = files.length ? `${at + 1} / ${files.length}` : "";
+  $("shot-empty").replaceChildren(
+    h("strong", { textContent: "No screenshots yet" }),
+    h("span", { className: "hint", textContent: region ? `${region} captures a region` : "The button at the top right captures one" }),
+  );
+  renderShotInfo();
+  // A new capture flashes the preview once.
+  if (shots.fresh && shots.fresh === picked) {
+    shots.fresh = "";
+    preview.classList.remove("flash");
+    void preview.offsetWidth;
+    preview.classList.add("flash");
+  }
   void showShot();
 }
 
@@ -1143,6 +2394,8 @@ function render(): void {
   else if (app.route === "video") renderVideo();
   else renderScreenshot();
   renderStatus();
+  reportView();
+  refreshMenus();
   if (app.route === "home") drawArt();
   if (focused && (document.activeElement as HTMLElement | null)?.dataset?.id !== focused) {
     const again = document.querySelector<HTMLElement>(`[data-id="${CSS.escape(focused)}"]`);
@@ -1169,19 +2422,33 @@ function paint(): void {
   requestAnimationFrame(paint);
   if (document.hidden) return;
   const { route } = app;
+  const now = performance.now();
+  // The meters run wherever they show: on this screen and in the activity panel.
+  const running = app.rec.audio.phase === "rec";
+  levels.left.update(running ? traces.left.peak(2) : 0, now);
+  levels.right.update(running ? traces.right.peak(2) : 0, now);
+  const cyan = draw.token("--cyan");
+  const green = draw.token("--green");
+  sampleTape();
   if (route === "audio") {
-    const running = app.rec.audio.phase === "rec";
-    if (!running) app.bands = app.bands.map((band) => band * 0.86);
-    draw.scope($<HTMLCanvasElement>("scope-left"), traces.left, draw.token("--cyan"));
-    draw.scope($<HTMLCanvasElement>("scope-right"), traces.right, draw.token("--green"));
-    draw.spectrum($<HTMLCanvasElement>("spectrum"), app.bands.length ? app.bands : new Array<number>(24).fill(0), draw.token("--purple"));
-    draw.meter($("bar-left"), $("db-left"), running ? traces.left.peak(10) : 0);
-    draw.meter($("bar-right"), $("db-right"), running ? traces.right.peak(10) : 0);
-  } else if (route === "video" && !videoEditorOpen()) {
-    const picture = app.video.picture;
-    draw.contain($<HTMLCanvasElement>("desktop"), picture, picture?.width ?? 0, picture?.height ?? 0);
+    // Only the panels that show are drawn. Without new blocks the bars of
+    // the spectrum fall on their own.
+    const shows = (id: string) => $(id).offsetParent !== null;
+    const meter = workspaceMeter();
+    if (meter) draw.miniMeters(meter, [
+      { level: levels.left, color: cyan },
+      { level: levels.right, color: green },
+    ]);
+    if (shows("spectrum")) draw.spectrum($<HTMLCanvasElement>("spectrum"), running ? app.bands : [], draw.token("--purple"), now);
+    if (shows("meters")) draw.meters($<HTMLCanvasElement>("meters"), [
+      { label: "L", level: levels.left, color: cyan },
+      { label: "R", level: levels.right, color: green },
+    ]);
+  } else if (route === "video") {
+    if (liveViewer()) paintLive();
+    // The take grows on the timeline where it will land.
+    if (active("video")) paintTake();
   } else if (route === "home" && moving.size && !stillness.matches) {
-    const now = performance.now();
     for (const art of arts) {
       const since = moving.get(art.id);
       if (since !== undefined) art.paint($<HTMLCanvasElement>(art.id), (now - since) / 1000 + 0.01);
@@ -1195,9 +2462,17 @@ function paint(): void {
     if (!active(mode)) continue;
     const text = clock(elapsed(mode));
     set(`clock-${mode}`, text);
+    if (live(mode)) set(`activity-clock-${mode}`, text);
     if (app.activityOpen) set(`act-clock-${mode}`, text);
   }
-  set("activity-count", activityLabel());
+  if (route === "home") renderBadges();
+  const small = app.activityOpen ? document.getElementById("act-levels") : null;
+  if (small instanceof HTMLCanvasElement) {
+    draw.miniMeters(small, [
+      { level: levels.left, color: cyan },
+      { level: levels.right, color: green },
+    ]);
+  }
 }
 
 // ---- Dialogs. ----
@@ -1275,14 +2550,17 @@ function openSettings(): void {
       drawSwitches();
       render();
     };
-    const mine = (id: string, name: string, key: "startAudioAtOnce" | "startVideoAtOnce" | "thumbnails") =>
+    const mine = (id: string, name: string, key: "startAudioAtOnce" | "startVideoAtOnce" | "thumbnails" | "screenWindows") =>
       row(switches, {
         id,
         name,
         dot: app.ui[key],
         action: () => {
           app.ui[key] = !app.ui[key];
-          if (key === "thumbnails" && !app.ui.thumbnails) forgetThumbnails();
+          if (key === "thumbnails" && !app.ui.thumbnails) {
+            mediaRevealed = false;
+            forgetThumbnails();
+          }
           saveUi();
           drawSwitches();
           render();
@@ -1290,7 +2568,8 @@ function openSettings(): void {
       });
     mine("set-audio-at-once", "Record audio starts at once", "startAudioAtOnce");
     mine("set-video-at-once", "Record video starts at once", "startVideoAtOnce");
-    mine("set-thumbnails", "Thumbnails", "thumbnails");
+    mine("set-thumbnails", "Show previews without asking", "thumbnails");
+    mine("set-screen-windows", "Open screens in new windows", "screenWindows");
     row(switches, { id: "set-primary", name: "Capture primary monitor", dot: current.primaryMonitor, action: () => void flip("primaryMonitor")() });
     row(switches, { id: "set-tray", name: "Close to tray", dot: current.closeToTray, action: () => void flip("closeToTray")() });
     row(switches, { id: "set-autostart", name: "Start at sign-in", dot: current.autostart, action: () => void flip("autostart")() });
@@ -1515,9 +2794,80 @@ function openAbout(): void {
   });
 }
 
+// ---- Tooltips. ----
+
+/** Keys as the key binds write them, such as Ctrl+Shift+R, F1 or Space. */
+const keysPattern = /^(?:(?:Ctrl|Alt|Shift|Win)\+)*(?:[A-Z0-9]|F\d{1,2}|Space|Esc|Enter|Tab|Delete|Backspace|Insert|Home|End|PageUp|PageDown|Left|Right|Up|Down|PrtSc|Pause|Numpad\w+|[,./;'[\]\\=`-])$/;
+
+/**
+ * Shows the title of a control in a tooltip of the program after a short
+ * rest of the pointer. A title that ends in ` · keys` shows the keys as a
+ * key cap, so every shortcut can be found where its control is. The title
+ * moves to `data-tip`, so the system shows no second tooltip.
+ */
+function setupTips(): void {
+  const tip = h("div", { className: "tip", hidden: true });
+  tip.setAttribute("role", "tooltip");
+  document.body.append(tip);
+  let owner: HTMLElement | null = null;
+  let timer = 0;
+  const hide = () => {
+    window.clearTimeout(timer);
+    tip.hidden = true;
+    owner = null;
+  };
+  const show = (element: HTMLElement) => {
+    const text = element.dataset.tip ?? "";
+    if (!text || !element.isConnected) return;
+    const cut = text.lastIndexOf(" · ");
+    const tail = (cut < 0 ? text : text.slice(cut + 3)).trim();
+    tip.replaceChildren();
+    if (keysPattern.test(tail)) {
+      // Only keys: the name of the control goes in front of them.
+      const name = cut < 0 ? (element.textContent ?? "").trim() : text.slice(0, cut);
+      if (name) tip.append(name);
+      tip.append(h("kbd", { textContent: tail }));
+    } else tip.append(text);
+    // A modal dialog sits above the page, so its tooltips go in it.
+    const host = element.closest("dialog") ?? document.body;
+    if (tip.parentElement !== host) host.append(tip);
+    tip.hidden = false;
+    const box = element.getBoundingClientRect();
+    const width = tip.offsetWidth;
+    const height = tip.offsetHeight;
+    const below = box.bottom + 6;
+    const top = below + height > window.innerHeight - 4 ? box.top - height - 6 : below;
+    const left = Math.min(window.innerWidth - width - 4, Math.max(4, box.left + box.width / 2 - width / 2));
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(left)}px`;
+  };
+  document.addEventListener("pointerover", (event) => {
+    const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[title], [data-tip]") : null;
+    if (element === owner) return;
+    hide();
+    if (!element) return;
+    const title = element.getAttribute("title");
+    if (title !== null) {
+      element.dataset.tip = title;
+      element.removeAttribute("title");
+      // A control without text keeps its name for a screen reader.
+      if (title && !element.hasAttribute("aria-label") && !(element.textContent ?? "").trim()) element.setAttribute("aria-label", title.split(" · ")[0]!);
+    }
+    owner = element;
+    timer = window.setTimeout(() => owner === element && show(element), 450);
+  });
+  for (const name of ["pointerdown", "keydown", "wheel"] as const) document.addEventListener(name, hide, true);
+  document.addEventListener("scroll", hide, true);
+  window.addEventListener("blur", hide);
+}
+
 // ---- Menus and keys. ----
 
-function menuEntries(menu: string): MenuEntry[] {
+function menuEntries(menu: string, inner = false): MenuEntry[] {
+  // The audio screen has the menus of an audio editor; they keep these inside.
+  if (app.route === "audio" && !inner) return workspaceMenu(menu);
+  // The screen capture screen has the menus of a video editor.
+  if (app.route === "video" && !inner) return videoMenu(menu);
   const { shots, snapshot } = app;
   const mode = target();
   const shot = (kind: CaptureKind, label: string, key = "", delayed = false): MenuEntry => ({
@@ -1545,7 +2895,8 @@ function menuEntries(menu: string): MenuEntry[] {
       ];
     case "View":
       return [
-        ...(["home", "audio", "video", "screenshot"] as const).map((route): MenuEntry => ({ label: routeNames[route], key: keysOf(route), checked: app.route === route, run: () => go(route) })),
+        ...(["home", "audio", "video", "screenshot"] as const).map((route): MenuEntry => ({ label: routeNames[route], key: keysOf(route), checked: app.route === route, run: () => openScreen(route) })),
+        { label: "Screens", key: keysOf("screens"), checked: navOpen(), run: toggleNav },
         "separator",
         { label: "Activity", key: keysOf("activity"), checked: app.activityOpen, run: toggleActivity },
       ];
@@ -1575,10 +2926,11 @@ function menuEntries(menu: string): MenuEntry[] {
 
 /** What each command of the window does. The editor runs its own. */
 const run: Partial<Record<Command, () => void>> = {
-  home: () => go("home"),
-  audio: () => go("audio"),
-  video: () => go("video"),
-  screenshot: () => go("screenshot"),
+  home: () => openScreen("home"),
+  audio: () => openScreen("audio"),
+  video: () => openScreen("video"),
+  screenshot: () => openScreen("screenshot"),
+  screens: toggleNav,
   activity: toggleActivity,
   record: () => isRecorder(app.route) && void startRecording(app.route),
   recordPause: recordOrPause,
@@ -1618,15 +2970,80 @@ function onKey(event: KeyboardEvent): void {
 
 // ---- Start. ----
 
-async function start(): Promise<void> {
-  for (const tab of document.querySelectorAll<HTMLElement>(".tab")) {
-    const route = tab.dataset.route as Route;
-    tab.innerHTML = dotIcons[route];
-    tab.setAttribute("aria-label", routeNames[route]);
+/**
+ * Gives every tab of a dock its icon, which is all the folded strip shows,
+ * and every dock its button that folds it to the strip and opens it again.
+ */
+function decorateDocks(): void {
+  const icons: Record<string, string> = {
+    source: deckSvg('<rect x="1.5" y="2.5" width="13" height="9" rx="1"/><path d="M5.5 14h5M8 11.5V14"/>'),
+    layers: deckSvg('<path d="M8 1.5l6.5 3.5L8 8.5 1.5 5z"/><path d="M1.5 8L8 11.5 14.5 8M1.5 11L8 14.5 14.5 11"/>'),
+    output: deckSvg('<path d="M3.5 1.5h6l3 3v10h-9z"/><path d="M9.5 1.5v3h3M8 7v5M6 10l2 2 2-2"/>'),
+    inspector: deckSvg('<path d="M2 4h7M12.5 4H14M2 8h2M7 8h7M2 12h9M14 12h0"/><circle cx="10.5" cy="4" r="1.5"/><circle cx="5.5" cy="8" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/>'),
+    media: deckSvg('<rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M4.5 3v10M11.5 3v10M1.5 6.5h3M1.5 9.5h3M11.5 6.5h3M11.5 9.5h3"/>'),
+    color: deckSvg('<circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>'),
+    files: deckSvg('<rect x="1.5" y="3" width="13" height="10" rx="1"/><path d="M1.5 11l4-4 3 3 2-2 4 4"/><circle cx="11" cy="6" r="1"/>'),
+    capture: shotIcons.aperture,
+    after: deckSvg('<path d="M2 4h6M2 8h6M2 12h4"/><path d="M9.5 9.5l2 2L15 8"/>'),
+    recordings: deckSvg('<path d="M2 8h1M5 5v6M8 2v12M11 5v6M14 8h-1"/>'),
+    effects: deckSvg('<path d="M2 13.5l6-6M9.5 2.5v2M13.5 6.5h-2M12.3 3.7l-1.4 1.4M9 6.5l.5.5"/>'),
+    history: deckSvg('<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5"/>'),
+    spectrum: popIcons.spectrum,
+    mixer: popIcons.mixer,
+    chain: deckSvg('<path d="M1.5 5h4M9 5h5.5M1.5 11h7M12 11h2.5"/><rect x="5.5" y="3" width="3.5" height="4" rx="1"/><rect x="8.5" y="9" width="3.5" height="4" rx="1"/>'),
+    levels: popIcons.levels,
+  };
+  for (const tab of document.querySelectorAll<HTMLElement>(".dock-tab")) {
+    const icon = icons[tab.dataset.pane ?? ""];
+    if (icon) tab.insertAdjacentHTML("afterbegin", icon);
   }
+  for (const dock of document.querySelectorAll<HTMLElement>(".dock")) {
+    const fold = h("button", { className: "dock-fold", type: "button", dataset: { id: `fold-${dock.id}` } });
+    fold.innerHTML = deckSvg('<path d="M6 3.5L10.5 8 6 12.5"/>');
+    dock.prepend(fold);
+  }
+}
+
+async function start(): Promise<void> {
+  setupNav({
+    current: () => app.route,
+    opensWindow,
+    // The second action opens a screen the other way: here, or in a window.
+    other: (route) => (route === "home" || windows.label === `screen-${route}` ? null : opensWindow(route) ? "here" : "window"),
+    badge: badgeOf,
+    navKeys: () => keysOf("screens"),
+    keys: (route) => keysOf(route),
+    open: (route, how) => openScreen(route, how),
+    windowsOn: () => app.ui.screenWindows,
+    setWindowsOn: (on) => {
+      app.ui.screenWindows = on;
+      saveUi();
+    },
+  });
   $("activity").insertAdjacentHTML("afterbegin", dotIcons.activity);
   $("activity").addEventListener("click", toggleActivity);
-  setupMenus($("menubar"), ["File", "View", "Capture", "Help"], menuEntries);
+  $("events-clear").addEventListener("click", clearEvents);
+  // A click on the meters resets their held peaks and the clip lights.
+  $("meters").addEventListener("click", () => {
+    levels.left.reset();
+    levels.right.reset();
+  });
+  setupTips();
+  decorateDocks();
+  setupDocks();
+  setupPictureTabs();
+  // The search of the media pool filters as the user types; Esc clears it.
+  const mediaSearch = $<HTMLInputElement>("video-search");
+  mediaSearch.addEventListener("input", () => setMediaQuery(mediaSearch.value));
+  mediaSearch.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && mediaSearch.value) {
+      event.stopPropagation();
+      mediaSearch.value = "";
+      setMediaQuery("");
+    }
+  });
+  setupMenus($("menubar"), () => (app.route === "audio" ? workspaceMenuList() : app.route === "video" ? videoMenuNames : ["File", "View", "Capture", "Help"]), (name) => menuEntries(name));
+  startWorkspace();
   setupEditors({
     bridge,
     h,
@@ -1634,17 +3051,67 @@ async function start(): Promise<void> {
     fail,
     openDialog,
     closeDialog: () => dialog.close(),
-    render,
     clipTrimmed: (path, seconds) => {
       const save = app.saves.find((one) => one.path === path);
       if (save) save.seconds = seconds;
       forgetThumbnail(path);
       render();
     },
-    videoSaved: (path) => {
-      forgetThumbnail(path);
-      void refreshFiles("video");
+  });
+  // The video editor: its keys come before the keys of the window.
+  setupVideoEditor({
+    bridge,
+    h,
+    say,
+    fail,
+    openDialog,
+    closeDialog: () => dialog.close(),
+    render,
+    shown: () => app.route === "video",
+    videoFolder: () => app.snapshot?.videoFolder ?? "",
+    recordingFps: () => app.video.fps,
+    recording: () => ({ phase: app.rec.video.phase, seconds: elapsed("video") }),
+    tape: () => tape,
+    startRecording: () => void startRecording("video"),
+    // The audio recorder, for the Source viewer: one mixer source recorded on its own.
+    audio: {
+      phase: () => app.rec.audio.phase,
+      seconds: () => elapsed("audio"),
+      file: () => app.rec.audio.file,
+      start: (sources) => void startRecording("audio", sources),
+      stop: () => void stopRecording("audio"),
+      pause: () => void togglePause("audio"),
     },
+    editAudio: (path) => editAudio(path),
+    // One window edits the video project: the one that owns the video screen.
+    ownsVideo: () => owns("video"),
+    openVideoWindow: () => openScreen("video", "window"),
+    appMenu: (name) => menuEntries(name, true),
+    openDock: (pane) => openDockPane("dock", liveViewer() ? "video-live" : "video-edit", pane),
+    picturesAllowed,
+    poolView: () => app.ui.views.video,
+    setPoolView: (view) => setView("video", view),
+    askRemove,
+    // The capture sources of the Source viewer: the displays and the region the recorder knows.
+    monitors: () => app.monitors,
+    region: () => app.video.region,
+    useAsLiveSource: (monitor) => {
+      if (active("video")) return;
+      app.video.monitor = monitor;
+      app.video.useRegion = false;
+      app.video.picture?.close();
+      app.video.picture = null;
+      render();
+    },
+  });
+  setupLive({
+    h,
+    bridge,
+    source: app.video,
+    monitors: () => app.monitors,
+    recording: () => ({ phase: app.rec.video.phase, seconds: elapsed("video"), countdown: app.rec.video.countdown, facts: app.rec.video.facts }),
+    render,
+    pickRegion: () => void pickRegion(),
   });
   document.addEventListener("keydown", onKey);
   // A focus outline is for the keyboard. A click leaves none behind.
@@ -1688,9 +3155,10 @@ async function start(): Promise<void> {
     choice.addEventListener("focus", move);
     choice.addEventListener("pointerleave", () => window.setTimeout(rest));
     choice.addEventListener("blur", () => window.setTimeout(rest));
-    choice.addEventListener("click", () => {
+    choice.addEventListener("click", (event) => {
+      event.preventDefault();
       const atOnce = mode === "audio" ? app.ui.startAudioAtOnce : mode === "video" && app.ui.startVideoAtOnce;
-      app.pending = atOnce && isRecorder(mode) && !active(mode) ? mode : null;
+      openScreen(mode, "auto", Boolean(atOnce));
     });
   }
   // The window buttons of the title bar.
@@ -1720,8 +3188,22 @@ async function start(): Promise<void> {
     render();
   });
   bridge.on("closing", () => say("Saving recording"));
+  bridge.on("windows", (views) => {
+    windows.views = views;
+    if (app.activityOpen) renderActivity();
+    // Who owns the video screen may have changed: the editor shows it.
+    if (app.route === "video") render();
+  });
+  // A screen window that is open already is asked to show its screen again.
+  bridge.on("screenShow", (show) => {
+    if (show.label !== windows.label) return;
+    if (app.route !== show.route) openScreen(show.route, "here", show.start);
+    else if (show.start && isRecorder(show.route) && !active(show.route)) void startRecording(show.route);
+  });
   bridge.on("drop", (paths) => {
     const uploader = paths.find((path) => path.toLowerCase().endsWith(".sxcu"));
+    // Files dropped on the screen capture screen go to the Imported bin of the project.
+    if (!uploader && app.route === "video") void importMedia(paths);
     if (!uploader) return;
     void change(bridge.importUploader(uploader)).then((done) => {
       if (!done) return;
@@ -1743,14 +3225,21 @@ async function start(): Promise<void> {
       if (active(mode)) continue;
       app.rec[mode].phase = "rec";
       app.rec[mode].since = performance.now();
+      app.rec[mode].startedAt = Date.now();
     }
   } catch (error) {
     fail(error);
   }
+  // The project of the video editor lives beside the recordings.
+  void startVideoEditor();
   window.setInterval(() => void pollPicture(), 150);
   requestAnimationFrame(paint);
   await enter(readRoute());
-  if (bridge.demo && isRecorder(app.route) && location.search.includes("rec")) await startRecording(app.route);
+  if (isRecorder(app.route) && new URLSearchParams(location.search).has("rec")) {
+    // A reload must not start another recording.
+    if (!bridge.demo) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+    if (!active(app.route)) await startRecording(app.route);
+  }
 }
 
 void start();

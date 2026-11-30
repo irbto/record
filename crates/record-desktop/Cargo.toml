@@ -20,13 +20,25 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 crossbeam-channel = "0.5.16"
+rayon = "1.11"
 record-core = { path = "../record-core" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # `custom-protocol` selects the production mode: the window always shows the
 # interface that is embedded in the executable. The Tauri command line tool
 # sets this feature itself, and this project builds with plain Cargo.
 tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
 tauri-plugin-single-instance = "2"
+
+# Browser sources take pictures of their webviews through WebView2 itself.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 
 [dev-dependencies]
 serde_json = "1"

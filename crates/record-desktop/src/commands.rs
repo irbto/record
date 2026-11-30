@@ -15,6 +15,7 @@ use std::{
 };
 
 use record_core::{
+    audio::DeviceKind,
     glance::glance,
     screenshot::{
         CaptureMode, MonitorChoice, copy_file_to_clipboard, edit_saved_image,
@@ -33,15 +34,18 @@ use record_core::{
         },
     },
     shell,
-    video::enumerate_monitors,
+    video::{OverlayPatches, PATCH_SLOTS, VideoOverlay, VideoPatch, enumerate_monitors},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Response};
 
 use crate::{
     editing::EditState,
-    engines::default_folder,
+    engines::{VIDEO_BITRATE, VideoScene, default_folder},
     files::{FILE_LIMIT, file_entry, recent_files, session_within, within},
-    payload::{Destination, FileEntry, HotkeyInfo, Mode, Monitor, ShotUpdate, Snapshot, file_name},
+    payload::{
+        AudioDevice, Destination, FileEntry, HotkeyInfo, Mode, Monitor, ShotUpdate, Snapshot,
+        file_name,
+    },
     recording::{self, Recordings},
     tray::Activity,
 };
@@ -57,7 +61,7 @@ const HOTKEYS_EVENT: &str = "hotkeys";
 /// Event that tells the interface that the window waits for a file.
 const CLOSING_EVENT: &str = "closing";
 /// Label of the only window.
-const MAIN_WINDOW: &str = "main";
+pub(crate) const MAIN_WINDOW: &str = "main";
 /// Time that Windows needs to move a minimized window off the screen.
 pub(crate) const MINIMIZE_TIME: Duration = Duration::from_millis(300);
 /// Longest wait for the capture thread to register changed hotkeys.
@@ -72,6 +76,9 @@ const PREVIEW_EDGE: u32 = 1_280;
 const PREVIEW_QUALITY: u8 = 80;
 /// Settings file that holds the close-to-tray switch.
 const TRAY_SETTING: &str = "desktop-close-to-tray.txt";
+/// Settings file that holds the endpoint id of the audio recorder's
+/// device. Empty or missing means the default playback device.
+const AUDIO_DEVICE_SETTING: &str = "desktop-audio-device.txt";
 /// Argument that starts the program without showing its window.
 pub const HIDDEN_ARGUMENT: &str = "--hidden";
 /// Argument that asks the running program to save its work and exit.
@@ -99,8 +106,14 @@ pub struct AppState {
     hotkey_reports: AtomicU64,
     /// Reports whether auto capture runs now.
     auto_active: AtomicBool,
-    /// The window moved out of the way of a capture and must come back.
-    restore: AtomicBool,
+    /// Label of the window that moved out of the way of a capture and must
+    /// come back.
+    restore: Mutex<Option<String>>,
+    /// Overlay and bit rate of the next video recordings.
+    pub(crate) video_scene: Mutex<VideoScene>,
+    /// Endpoint id of the audio recorder's device. `None` is the default
+    /// playback device in loopback.
+    pub(crate) audio_device: Mutex<Option<String>>,
 }
 
 /// Locks a mutex and keeps its value after a panic on another thread.
@@ -130,7 +143,9 @@ impl AppState {
             hotkeys: Mutex::new([false; 5]),
             hotkey_reports: AtomicU64::new(0),
             auto_active: AtomicBool::new(false),
-            restore: AtomicBool::new(false),
+            restore: Mutex::new(None),
+            video_scene: Mutex::new(VideoScene::default()),
+            audio_device: Mutex::new(stored_audio_device(read_setting(AUDIO_DEVICE_SETTING))),
         }
     }
 
@@ -268,6 +283,7 @@ impl AppState {
             auto_active: self.auto_active.load(Ordering::Relaxed),
             engine_error: self.hub.as_ref().err().cloned(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            audio_device: lock(&self.audio_device).clone(),
         }
     }
 
@@ -355,8 +371,8 @@ pub fn forward_captures(app: &AppHandle) {
                     ShotUpdate::Finished { .. } | ShotUpdate::Cancelled | ShotUpdate::Failed { .. }
                 );
                 if ended
-                    && state.restore.swap(false, Ordering::Relaxed)
-                    && let Some(window) = app.get_webview_window(MAIN_WINDOW)
+                    && let Some(label) = lock(&state.restore).take()
+                    && let Some(window) = app.get_webview_window(&label)
                 {
                     let _ = window.unminimize();
                     let _ = window.set_focus();
@@ -561,7 +577,7 @@ pub fn capture(
         _ => return Err(format!("{mode} is not a capture mode")),
     };
     if window.minimize().is_ok() {
-        state.restore.store(true, Ordering::Relaxed);
+        *lock(&state.restore) = Some(window.label().to_owned());
         thread::sleep(MINIMIZE_TIME);
     }
     hub.request(if delayed {
@@ -619,7 +635,7 @@ pub fn edit_screenshot(
                     error: format!("{error:#}"),
                 },
             };
-            if minimized && let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            if minimized {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
@@ -779,11 +795,314 @@ pub fn set_ui_settings(json: &str) -> Result<(), String> {
     write_setting(UI_SETTING, json)
 }
 
+/// Reads the stored device id: blank text means the default device.
+fn stored_audio_device(text: Option<String>) -> Option<String> {
+    text.map(|text| text.trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
+/// Lists the audio devices the recorder can take sound from. Each call
+/// scans again, so devices plugged in since show up.
+#[tauri::command(async)]
+pub fn audio_devices() -> Result<Vec<AudioDevice>, String> {
+    let devices = record_core::audio::list_devices().map_err(|error| format!("{error:#}"))?;
+    Ok(devices
+        .into_iter()
+        .map(|device| AudioDevice {
+            id: device.id,
+            name: device.name,
+            kind: match device.kind {
+                DeviceKind::Output => "output",
+                DeviceKind::Input => "input",
+            },
+            is_default: device.is_default,
+            channels: device.channels,
+            sample_rate: device.sample_rate,
+        })
+        .collect())
+}
+
+/// Chooses the device of the next audio recordings and stores the choice.
+/// `None` is the default playback device in loopback.
+#[tauri::command(async)]
+pub fn set_audio_device(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mixer: State<'_, crate::mixer::MixerState>,
+    id: Option<String>,
+) -> Result<(), String> {
+    let id = stored_audio_device(id);
+    if let Some(id) = &id {
+        let devices = record_core::audio::list_devices().map_err(|error| format!("{error:#}"))?;
+        if !devices.iter().any(|device| &device.id == id) {
+            return Err("That audio device is not connected".to_owned());
+        }
+    }
+    write_setting(AUDIO_DEVICE_SETTING, id.as_deref().unwrap_or(""))?;
+    // The one-device choice is a mix of that one device.
+    crate::mixer::use_device(&app, &mixer, id.clone())?;
+    *lock(&state.audio_device) = id;
+    Ok(())
+}
+
 /// Places one saved screenshot on the clipboard.
 #[tauri::command(async)]
 pub fn copy_picture(state: State<'_, AppState>, path: &str) -> Result<(), String> {
     let file = state.listed(path)?;
     copy_file_to_clipboard(&file).map_err(|error| format!("{error:#}"))
+}
+
+/// Largest picture that the image editor may save, in pixels.
+const SAVE_PIXEL_LIMIT: u64 = 16_384 * 16_384;
+
+/// Writes the picture of the image editor and returns the path it went to.
+///
+/// The body holds packed RGB pixels. The headers name the listed screenshot
+/// (`path`, percent-encoded), the size (`width`, `height`), and whether the
+/// picture replaces the file or goes to a new `-edited` copy beside it
+/// (`copy`: `1` or `0`). The picture keeps the format of the file.
+#[tauri::command(async)]
+pub fn save_picture(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(rgb) = request.body() else {
+        return Err("The picture arrived without its pixels".to_owned());
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("The picture arrived without its {name}"))
+    };
+    let path = percent_decode(header("path")?)?;
+    let number = |name: &str| {
+        header(name)?
+            .parse::<u32>()
+            .map_err(|_| format!("The {name} of the picture is not a number"))
+    };
+    let (width, height) = (number("width")?, number("height")?);
+    let copy = header("copy")? == "1";
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0 || height == 0 || pixels > SAVE_PIXEL_LIMIT {
+        return Err(format!("A picture of {width} by {height} cannot be saved"));
+    }
+    if rgb.len() as u64 != pixels * 3 {
+        return Err("The picture has the wrong number of pixels".to_owned());
+    }
+    let file = state.listed(&path)?;
+    let format = ImageFormat::from_path(&file)
+        .ok_or_else(|| format!("{} is not a screenshot", file_name(&file)))?;
+    let target = if copy {
+        edited_copy(&file, format)
+    } else {
+        file
+    };
+    let bytes = format
+        .encode(rgb.clone(), width, height)
+        .map_err(|error| format!("{error:#}"))?;
+    // A partial file never takes the place of the old one.
+    let partial = target.with_extension(format!("{}.part", format.extension()));
+    fs::write(&partial, bytes)
+        .and_then(|()| fs::rename(&partial, &target))
+        .map_err(|error| {
+            let _ = fs::remove_file(&partial);
+            format!("Could not write {}: {error}", file_name(&target))
+        })?;
+    Ok(target.display().to_string())
+}
+
+/// Largest overlay PNG that `set_video_scene` accepts, in bytes.
+const SCENE_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+/// Longest side of an overlay that `set_video_scene` accepts, in pixels.
+const SCENE_SIDE_LIMIT: u32 = 8_192;
+/// Bit rates that `set_video_scene` accepts, in bits per second.
+const SCENE_BITRATES: std::ops::RangeInclusive<u32> = 2_000_000..=100_000_000;
+
+/// Sets the overlay and bit rate of the video recordings that start next.
+///
+/// The body holds the overlay as PNG bytes, drawn over the recorded area and
+/// stretched to it; an empty body records without overlay. The optional
+/// `bitrate` header gives the H.264 bit rate in bits per second, clamped to
+/// 2 to 100 Mbit/s; without it the default rate applies. A recording that
+/// runs already keeps its scene.
+#[tauri::command(async)]
+pub fn set_video_scene(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("The scene arrived without its picture bytes".to_owned());
+    };
+    if png.len() > SCENE_BYTE_LIMIT {
+        return Err("The scene picture is larger than 64 MB".to_owned());
+    }
+    let bitrate = match request.headers().get("bitrate") {
+        None => VIDEO_BITRATE,
+        Some(value) => value
+            .to_str()
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .ok_or_else(|| "The bit rate of the scene is not a number".to_owned())?
+            .clamp(
+                u64::from(*SCENE_BITRATES.start()),
+                u64::from(*SCENE_BITRATES.end()),
+            ) as u32,
+    };
+    let overlay = if png.is_empty() {
+        None
+    } else {
+        // The size comes from the PNG header, so an oversized picture is
+        // refused before it is decoded.
+        let side = |at: usize| {
+            png.get(at..at + 4)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_be_bytes)
+        };
+        let (width, height) = match (png.get(12..16), side(16), side(20)) {
+            (Some(b"IHDR"), Some(width), Some(height)) => (width, height),
+            _ => return Err("The scene picture is not a PNG".to_owned()),
+        };
+        if width > SCENE_SIDE_LIMIT || height > SCENE_SIDE_LIMIT {
+            return Err(format!(
+                "A scene of {width} by {height} is larger than {SCENE_SIDE_LIMIT} pixels a side"
+            ));
+        }
+        let overlay = VideoOverlay::from_png(png).map_err(|error| format!("{error:#}"))?;
+        Some(Arc::new(overlay))
+    };
+    // Live layers get fresh patch slots; a scene without them gets none, so
+    // its frames cost nothing extra.
+    let slots = match header_number(&request, "dynamic")? {
+        None | Some(0) => None,
+        Some(count) => Some(Arc::new(OverlayPatches::new(
+            usize::try_from(count)
+                .unwrap_or(PATCH_SLOTS)
+                .min(PATCH_SLOTS),
+        ))),
+    };
+    *lock(&state.video_scene) = VideoScene {
+        overlay,
+        patches: slots,
+        bitrate,
+        // The pointer choice comes with each start; see `start_recording`.
+        capture_cursor: true,
+    };
+    Ok(())
+}
+
+/// Reads a whole number from a request header, or `None` without the header.
+fn header_number(request: &tauri::ipc::Request<'_>, name: &str) -> Result<Option<u64>, String> {
+    request
+        .headers()
+        .get(name)
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .ok_or_else(|| format!("The {name} header is not a whole number"))
+        })
+        .transpose()
+}
+
+/// Largest live patch that `update_video_overlay` accepts, in bytes.
+const PATCH_BYTE_LIMIT: usize = 8_192 * 8_192 * 4;
+
+/// Replaces one live rectangle of the scene while a video recording runs.
+///
+/// The body holds straight-alpha RGBA pixels, row by row, of `width` ×
+/// `height`; an empty body clears the slot. Headers: `slot` (0 to 7, below
+/// the `dynamic` count that `set_video_scene` got), `seq` (rises with every
+/// update of a slot; an older one is ignored), `x`, `y`, `width`, `height`,
+/// and `frame-width`, `frame-height`, the size of the recorded area that the
+/// place is measured in. Returns whether the patch was taken. The capture
+/// thread picks it up at its next frame without waiting for this call.
+#[tauri::command(async)]
+pub fn update_video_overlay(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
+        return Err("The patch arrived without its pixel bytes".to_owned());
+    };
+    if rgba.len() > PATCH_BYTE_LIMIT {
+        return Err("The patch is larger than 256 MB".to_owned());
+    }
+    let Some(slots) = lock(&state.video_scene).patches.clone() else {
+        return Err("The scene has no live layers".to_owned());
+    };
+    let need = |name: &str| -> Result<u32, String> {
+        header_number(&request, name)?
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| format!("The patch has no {name} header"))
+    };
+    let slot = need("slot")? as usize;
+    let sequence = header_number(&request, "seq")?.ok_or("The patch has no seq header")?;
+    let patch = if rgba.is_empty() {
+        None
+    } else {
+        Some(
+            VideoPatch::new(
+                need("frame-width")?,
+                need("frame-height")?,
+                need("x")?,
+                need("y")?,
+                need("width")?,
+                need("height")?,
+                rgba.clone(),
+            )
+            .map_err(|error| format!("{error:#}"))?,
+        )
+    };
+    slots
+        .publish(slot, sequence, patch)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Returns the first free `name-edited.ext` (or `name-edited-2.ext`, …)
+/// beside a file.
+fn edited_copy(file: &Path, format: ImageFormat) -> PathBuf {
+    let stem = file.file_stem().map_or_else(
+        || "screenshot".to_owned(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    let extension = file.extension().map_or_else(
+        || format.extension().to_owned(),
+        |ext| ext.to_string_lossy().into_owned(),
+    );
+    let folder = file.parent().unwrap_or_else(|| Path::new("."));
+    (1..)
+        .map(|count| {
+            let suffix = if count == 1 {
+                String::new()
+            } else {
+                format!("-{count}")
+            };
+            folder.join(format!("{stem}-edited{suffix}.{extension}"))
+        })
+        .find(|candidate| !candidate.exists())
+        .unwrap_or_else(|| folder.join(format!("{stem}-edited.{extension}")))
+}
+
+/// Reverses `encodeURIComponent`.
+fn percent_decode(text: &str) -> Result<String, String> {
+    let refusal = || "The path of the picture is not readable".to_owned();
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.bytes();
+    while let Some(byte) = rest.next() {
+        if byte == b'%' {
+            let high = rest.next().ok_or_else(refusal)?;
+            let low = rest.next().ok_or_else(refusal)?;
+            let pair = [high, low];
+            let hex = std::str::from_utf8(&pair).map_err(|_| refusal())?;
+            bytes.push(u8::from_str_radix(hex, 16).map_err(|_| refusal())?);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| refusal())
 }
 
 /// Shows the window and brings it to the front.

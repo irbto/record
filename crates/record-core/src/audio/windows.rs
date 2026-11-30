@@ -1,7 +1,8 @@
 //! Native Windows loopback capture, conversion, rotation, and MP3 encoding.
 //!
-//! The backend opens the default render endpoint in shared loopback mode. It
-//! converts the endpoint mix to stereo PCM16, performs stateful linear sample
+//! The backend opens the default render endpoint in shared loopback mode, or
+//! a chosen endpoint: a render endpoint in loopback, a capture endpoint
+//! (microphone, line in) in ordinary shared capture. It converts the endpoint mix to stereo PCM16, performs stateful linear sample
 //! rate conversion, and writes MP3 samples through Media Foundation. One audio
 //! thread owns every COM audio object for its full lifetime.
 //!
@@ -28,14 +29,17 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, GetLastError, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        Foundation::{
+            CloseHandle, GetLastError, HANDLE, PROPERTYKEY, WAIT_FAILED, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
+        },
         Media::{
             Audio::{
-                AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                AUDCLNT_STREAMFLAGS_NOPERSIST, IAudioCaptureClient, IAudioClient,
-                IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX,
-                WAVEFORMATEXTENSIBLE, eConsole, eRender,
+                AUDCLNT_STREAMFLAGS_NOPERSIST, DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient,
+                IAudioClient, IMMDevice, IMMDeviceEnumerator, IMMEndpoint, MMDeviceEnumerator,
+                WAVE_FORMAT_PCM, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eCapture, eConsole, eRender,
             },
             KernelStreaming::{
                 KSDATAFORMAT_SUBTYPE_PCM, SPEAKER_BACK_CENTER, SPEAKER_BACK_LEFT,
@@ -65,22 +69,24 @@ use windows::{
         System::{
             Com::{
                 CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-                CoUninitialize,
+                CoUninitialize, STGM_READ,
+                StructuredStorage::{PROPVARIANT, PropVariantClear},
             },
             Threading::{
                 AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
                 WaitForSingleObject,
             },
+            Variant::VT_LPWSTR,
         },
     },
-    core::{Error as WindowsError, HRESULT, Interface, PCWSTR, w},
+    core::{Error as WindowsError, GUID, HRESULT, Interface, PCWSTR, w},
 };
 
 use crate::session::{OutputTarget, available_clip_path, part_path, segment_frame_limit};
 
 use super::{
-    AudioCommand, AudioEvent, ClipCacheLease, ClipEditSource, EventSender, RecordConfig,
-    RecordingSummary, SavedFile, SavedFileKind,
+    AudioCommand, AudioDevice, AudioEvent, ClipCacheLease, ClipEditSource, DeviceKind, EventSender,
+    RecordConfig, RecordingSummary, SavedFile, SavedFileKind,
 };
 
 /// Maximum frames in one visualization event.
@@ -216,11 +222,99 @@ pub fn record(config: RecordConfig, events: &EventSender) -> Result<RecordingSum
     record_inner(&config, events)
 }
 
+/// Records a mix of sources until a stop condition. The main mix goes to
+/// the target as [`record`] writes it; sources that ask for their own track
+/// also go to WAV files beside it.
+pub fn record_mix(
+    config: RecordConfig,
+    plan: &super::mixer::MixPlan,
+    live: super::MixLive,
+    events: &EventSender,
+) -> Result<super::MixedRecording> {
+    let _com = ComGuard::new()?;
+    let _mf = MediaFoundationGuard::new()?;
+    let mut outputs = unsafe {
+        OutputManager::open(&config.target, super::mixer::SESSION_RATE, config.bitrate)
+            .context("could not open the native Windows MP3 encoder")?
+    };
+    let rate = outputs.sample_rate();
+    let tracks = match &config.target {
+        OutputTarget::Session { directory, .. } => (directory.clone(), "track".to_owned()),
+        OutputTarget::SingleFile { path, .. } => (
+            path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            path.file_stem().map_or_else(
+                || "track".to_owned(),
+                |stem| stem.to_string_lossy().into_owned(),
+            ),
+        ),
+    };
+    let notices: super::NoticeSink = {
+        let events = events.clone();
+        std::sync::Arc::new(move |text| {
+            let _ = events.try_send(AudioEvent::Notice(text));
+        })
+    };
+    let runner = super::MixRunner::start(
+        plan,
+        super::MixOptions {
+            rate,
+            controls: live.controls,
+            meters: live.meters,
+            notices: Some(notices),
+            tracks: Some(tracks),
+            paused: std::sync::Arc::clone(&config.paused),
+            deliver: true,
+        },
+    )?;
+    let _ = events.try_send(AudioEvent::Started {
+        sample_rate: rate,
+        bitrate: outputs.bitrate(),
+        channels: 2,
+    });
+    let duration_frames = config
+        .duration
+        .map(|duration| segment_frame_limit(duration, rate));
+    let write = |outputs: &mut OutputManager, block: super::mixer::MixBlock| -> Result<()> {
+        let pcm = block.pcm();
+        outputs.write(&pcm, events)?;
+        let frames = outputs.total_frames();
+        send_samples(
+            events,
+            ConvertedBlock {
+                pcm,
+                left: block.left,
+                right: block.right,
+            },
+            frames,
+        );
+        Ok(())
+    };
+    while !config.stop.load(Ordering::Relaxed) {
+        process_commands(&config, &mut outputs, events)?;
+        if duration_frames.is_some_and(|limit| outputs.total_frames() >= limit) {
+            break;
+        }
+        match runner
+            .blocks()
+            .recv_timeout(std::time::Duration::from_millis(50))
+        {
+            Ok(block) => write(&mut outputs, block)?,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = events.try_send(AudioEvent::Finalizing);
+    let tracks = runner.finish(|block| write(&mut outputs, block))?;
+    process_commands(&config, &mut outputs, events)?;
+    let summary = outputs.finish(events)?;
+    Ok(super::MixedRecording { summary, tracks })
+}
+
 /// Owns COM, Media Foundation, WASAPI, and the packet-processing loop.
 fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<RecordingSummary> {
     let _com = ComGuard::new()?;
     let _mf = MediaFoundationGuard::new()?;
-    let (audio_client, mix_format) = default_audio_client()?;
+    let (audio_client, mix_format, loopback) = open_audio_client(config.device.as_deref())?;
     let source = unsafe { SourceFormat::from_wave(mix_format.0) }?;
     let mut outputs = unsafe {
         OutputManager::open(&config.target, source.sample_rate, config.bitrate)
@@ -230,16 +324,16 @@ fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<Recording
     let event = OwnedHandle(unsafe { CreateEventW(None, false, false, None) }?);
 
     unsafe {
-        audio_client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK
-                | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-                | AUDCLNT_STREAMFLAGS_NOPERSIST,
-            0,
-            0,
-            mix_format.0,
-            None,
-        )?;
+        audio_client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                stream_flags(loopback),
+                0,
+                0,
+                mix_format.0,
+                None,
+            )
+            .map_err(device_error)?;
         audio_client.SetEventHandle(event.0)?;
     }
     let capture_client: IAudioCaptureClient = unsafe { audio_client.GetService() }?;
@@ -263,13 +357,21 @@ fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<Recording
         .duration
         .map(|duration| segment_frame_limit(duration, outputs.sample_rate()));
 
-    while !config.stop.load(Ordering::Relaxed) {
+    // Set when the endpoint goes away (unplugged or disabled). The audio so
+    // far is still saved, then the recording fails with a clear message.
+    let mut lost = false;
+    'capture: while !config.stop.load(Ordering::Relaxed) {
         process_commands(config, &mut outputs, events)?;
         if duration_frames.is_some_and(|limit| outputs.total_frames() >= limit) {
             break;
         }
         let wait = unsafe { WaitForSingleObject(event.0, 50) };
         if wait == WAIT_TIMEOUT {
+            // A removed endpoint signals no more events, so ask it directly.
+            if next_packet_size(&capture_client)?.is_none() {
+                lost = true;
+                break;
+            }
             continue;
         }
         if wait == WAIT_FAILED {
@@ -285,7 +387,10 @@ fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<Recording
         }
 
         loop {
-            let packet_frames = unsafe { capture_client.GetNextPacketSize() }?;
+            let Some(packet_frames) = next_packet_size(&capture_client)? else {
+                lost = true;
+                break 'capture;
+            };
             if packet_frames == 0 {
                 break;
             }
@@ -294,14 +399,22 @@ fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<Recording
             let mut flags = 0;
             let mut device_position = 0;
             let mut qpc_position = 0;
-            unsafe {
+            let buffer = unsafe {
                 capture_client.GetBuffer(
                     &raw mut data,
                     &raw mut frames,
                     &raw mut flags,
                     Some(&raw mut device_position),
                     Some(&raw mut qpc_position),
-                )?;
+                )
+            };
+            match buffer {
+                Ok(()) => {}
+                Err(error) if error.code() == AUDCLNT_E_DEVICE_INVALIDATED => {
+                    lost = true;
+                    break 'capture;
+                }
+                Err(error) => return Err(error.into()),
             }
 
             // Save processing errors until ReleaseBuffer runs. WASAPI requires
@@ -356,7 +469,42 @@ fn record_inner(config: &RecordConfig, events: &EventSender) -> Result<Recording
         send_samples(events, flushed, outputs.total_frames());
     }
     process_commands(config, &mut outputs, events)?;
-    outputs.finish(events)
+    let summary = outputs.finish(events)?;
+    if lost {
+        bail!(
+            "the audio device was disconnected or disabled; the audio recorded until then was saved"
+        );
+    }
+    Ok(summary)
+}
+
+/// Asks WASAPI for the next packet. `None` means the endpoint went away.
+fn next_packet_size(capture_client: &IAudioCaptureClient) -> Result<Option<u32>> {
+    match unsafe { capture_client.GetNextPacketSize() } {
+        Ok(frames) => Ok(Some(frames)),
+        Err(error) if error.code() == AUDCLNT_E_DEVICE_INVALIDATED => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The stream flags of a shared, event-driven stream. Only render
+/// endpoints take the loopback flag; capture endpoints record as they are.
+pub(crate) fn stream_flags(loopback: bool) -> u32 {
+    let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST;
+    if loopback {
+        flags | AUDCLNT_STREAMFLAGS_LOOPBACK
+    } else {
+        flags
+    }
+}
+
+/// Words a WASAPI failure, naming a device that went away.
+fn device_error(error: WindowsError) -> anyhow::Error {
+    if error.code() == AUDCLNT_E_DEVICE_INVALIDATED {
+        anyhow!("the audio device was disconnected or disabled")
+    } else {
+        anyhow::Error::new(error).context("could not open the audio device")
+    }
 }
 
 /// Applies all pending low-frequency commands between capture waits.
@@ -421,25 +569,154 @@ fn has_visual_event_capacity(events: &EventSender) -> bool {
 
 /// Activates the default console render endpoint and obtains its mix format.
 pub(crate) fn default_audio_client() -> Result<(IAudioClient, MixFormat)> {
-    let enumerator: IMMDeviceEnumerator = unsafe {
+    let (client, format, _) = open_audio_client(None)?;
+    Ok((client, format))
+}
+
+/// Activates an endpoint and obtains its mix format. `None` is the default
+/// console render endpoint. The flag reports whether the endpoint renders,
+/// so that the stream must be opened in loopback.
+pub(crate) fn open_audio_client(device: Option<&str>) -> Result<(IAudioClient, MixFormat, bool)> {
+    let enumerator = device_enumerator()?;
+    let (endpoint, loopback) = match device {
+        None => {
+            let endpoint = unsafe {
+                enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .context("no default Windows playback device is available")?
+            };
+            (endpoint, true)
+        }
+        Some(id) => {
+            let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+            let endpoint = unsafe { enumerator.GetDevice(PCWSTR(wide.as_ptr())) }
+                .map_err(|_| anyhow!("the chosen audio device is not connected"))?;
+            let name =
+                friendly_name(&endpoint).unwrap_or_else(|_| "the chosen audio device".into());
+            let state = unsafe { endpoint.GetState() }?;
+            if state != DEVICE_STATE_ACTIVE {
+                bail!("{name} is disconnected or disabled; choose another audio device");
+            }
+            let flow = unsafe { endpoint.cast::<IMMEndpoint>()?.GetDataFlow() }?;
+            (endpoint, flow == eRender)
+        }
+    };
+    let client: IAudioClient =
+        unsafe { endpoint.Activate(CLSCTX_ALL, None).map_err(device_error)? };
+    let format = unsafe { client.GetMixFormat() }.map_err(device_error)?;
+    if format.is_null() {
+        bail!("Windows returned an empty audio mix format");
+    }
+    Ok((client, MixFormat(format), loopback))
+}
+
+/// Creates the Windows audio-device enumerator on a COM thread.
+fn device_enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-            .context("could not create the Windows audio-device enumerator")?
+            .context("could not create the Windows audio-device enumerator")
+    }
+}
+
+/// `PKEY_Device_FriendlyName`, the name Windows shows for an endpoint.
+const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xa45c_254e_df1c_4efd_8020_67d1_46a8_50e0),
+    pid: 14,
+};
+
+/// Lists the active playback and recording endpoints, playback first.
+///
+/// Each call scans again. It runs on its own thread, so callers on a
+/// single-threaded COM apartment (a window thread) can use it.
+pub fn list_devices() -> Result<Vec<AudioDevice>> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _com = ComGuard::new()?;
+                let enumerator = device_enumerator()?;
+                let mut devices = Vec::new();
+                for (flow, kind) in [(eRender, DeviceKind::Output), (eCapture, DeviceKind::Input)] {
+                    list_flow(&enumerator, flow, kind, &mut devices)?;
+                }
+                Ok(devices)
+            })
+            .join()
+            .map_err(|_| anyhow!("the audio-device scan stopped unexpectedly"))?
+    })
+}
+
+/// Appends the active endpoints of one data flow.
+fn list_flow(
+    enumerator: &IMMDeviceEnumerator,
+    flow: EDataFlow,
+    kind: DeviceKind,
+    devices: &mut Vec<AudioDevice>,
+) -> Result<()> {
+    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }
+        .ok()
+        .and_then(|endpoint| endpoint_id(&endpoint).ok());
+    let collection = unsafe { enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) }
+        .context("could not list the Windows audio devices")?;
+    let count = unsafe { collection.GetCount() }?;
+    for index in 0..count {
+        // A device can vanish during the scan; skip it.
+        let Ok(endpoint) = (unsafe { collection.Item(index) }) else {
+            continue;
+        };
+        let Ok(id) = endpoint_id(&endpoint) else {
+            continue;
+        };
+        let name = friendly_name(&endpoint).unwrap_or_else(|_| id.clone());
+        let (channels, sample_rate) = mix_shape(&endpoint).unwrap_or((0, 0));
+        devices.push(AudioDevice {
+            is_default: default_id.as_deref() == Some(id.as_str()),
+            id,
+            name,
+            kind,
+            channels,
+            sample_rate,
+        });
+    }
+    Ok(())
+}
+
+/// Reads the endpoint id string of a device.
+fn endpoint_id(endpoint: &IMMDevice) -> Result<String> {
+    let raw = unsafe { endpoint.GetId() }?;
+    let id = unsafe { raw.to_string() };
+    unsafe { CoTaskMemFree(Some(raw.0.cast::<c_void>())) };
+    Ok(id?)
+}
+
+/// Reads the friendly name of a device from its property store.
+fn friendly_name(endpoint: &IMMDevice) -> Result<String> {
+    let store = unsafe { endpoint.OpenPropertyStore(STGM_READ) }?;
+    let mut value: PROPVARIANT = unsafe { store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME) }?;
+    // SAFETY: The tag selects the union member; the string is read only when
+    // the tag says it is a wide string, and the variant is cleared after.
+    let name = unsafe {
+        let inner = &value.Anonymous.Anonymous;
+        if inner.vt == VT_LPWSTR && !inner.Anonymous.pwszVal.is_null() {
+            inner.Anonymous.pwszVal.to_string().ok()
+        } else {
+            None
+        }
     };
-    let endpoint = unsafe {
-        enumerator
-            .GetDefaultAudioEndpoint(eRender, eConsole)
-            .context("no default Windows playback device is available")?
-    };
-    let client: IAudioClient = unsafe {
-        endpoint
-            .Activate(CLSCTX_ALL, None)
-            .context("could not activate WASAPI loopback on the default playback device")?
-    };
+    let _ = unsafe { PropVariantClear(&raw mut value) };
+    name.filter(|name| !name.is_empty())
+        .ok_or_else(|| anyhow!("the audio device has no name"))
+}
+
+/// Reads the channels and sample rate of a device's shared mix format.
+fn mix_shape(endpoint: &IMMDevice) -> Result<(u16, u32)> {
+    let client: IAudioClient = unsafe { endpoint.Activate(CLSCTX_ALL, None) }?;
     let format = unsafe { client.GetMixFormat() }?;
     if format.is_null() {
-        bail!("Windows returned an empty playback mix format");
+        bail!("Windows returned an empty audio mix format");
     }
-    Ok((client, MixFormat(format)))
+    let format = MixFormat(format);
+    let wave = unsafe { format.0.read_unaligned() };
+    Ok((wave.nChannels, wave.nSamplesPerSec))
 }
 
 /// Initializes multithreaded COM and balances it during drop.
@@ -1438,9 +1715,9 @@ pub(crate) struct ConvertedBlock {
     /// Contains interleaved stereo PCM16 for Media Foundation.
     pub(crate) pcm: Vec<i16>,
     /// Contains normalized left samples for visualization.
-    left: Vec<f32>,
+    pub(crate) left: Vec<f32>,
     /// Contains normalized right samples for visualization.
-    right: Vec<f32>,
+    pub(crate) right: Vec<f32>,
 }
 
 impl Converter {
@@ -1726,6 +2003,102 @@ mod tests {
         let second = trim_temporary_path(&output).unwrap();
         assert_ne!(first, second);
         assert_eq!(second.parent(), Some(directory.path()));
+    }
+
+    /// Builds the extensible mix format that a mono microphone reports.
+    fn mono_microphone_wave(rate: u32) -> WAVEFORMATEXTENSIBLE {
+        let mut wave = WAVEFORMATEXTENSIBLE::default();
+        wave.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE as u16;
+        wave.Format.nChannels = 1;
+        wave.Format.nSamplesPerSec = rate;
+        wave.Format.wBitsPerSample = 32;
+        wave.Format.nBlockAlign = 4;
+        wave.Format.nAvgBytesPerSec = rate * 4;
+        wave.Format.cbSize = 22;
+        wave.Samples.wValidBitsPerSample = 32;
+        wave.dwChannelMask = SPEAKER_FRONT_CENTER;
+        wave.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+        wave
+    }
+
+    #[test]
+    fn a_mono_microphone_format_is_up_mixed_to_equal_stereo() {
+        let wave = mono_microphone_wave(44_100);
+        let source = unsafe { SourceFormat::from_wave((&raw const wave).cast()) }.unwrap();
+        assert_eq!(source.channels, 1);
+        assert_eq!(source.block_align, 4);
+        let samples = [0.5_f32, -0.25, 1.0, 0.0];
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mut converter = Converter::new(source, 44_100);
+        let block = converter.process(Some(&bytes), samples.len(), false);
+        assert_eq!(block.left, block.right);
+        assert_eq!(block.left, vec![0.5, -0.25, 1.0, 0.0]);
+        // The PCM for the MP3 writer is interleaved stereo: each frame twice.
+        assert_eq!(block.pcm.len(), samples.len() * 2);
+        for frame in block.pcm.chunks(2) {
+            assert_eq!(frame[0], frame[1]);
+        }
+    }
+
+    #[test]
+    fn a_resampled_mono_microphone_stays_balanced() {
+        let wave = mono_microphone_wave(16_000);
+        let source = unsafe { SourceFormat::from_wave((&raw const wave).cast()) }.unwrap();
+        let bytes: Vec<u8> = (0..160)
+            .flat_map(|index| ((index as f32) / 160.0).to_le_bytes())
+            .collect();
+        let mut converter = Converter::new(source, 48_000);
+        let mut block = converter.process(Some(&bytes), 160, false);
+        let rest = converter.flush();
+        block.left.extend(rest.left);
+        block.right.extend(rest.right);
+        assert!(block.left.len() >= 470, "{} frames", block.left.len());
+        assert_eq!(block.left, block.right);
+    }
+
+    #[test]
+    fn only_render_endpoints_are_opened_in_loopback() {
+        assert_ne!(stream_flags(true) & AUDCLNT_STREAMFLAGS_LOOPBACK, 0);
+        assert_eq!(stream_flags(false) & AUDCLNT_STREAMFLAGS_LOOPBACK, 0);
+        for loopback in [true, false] {
+            assert_ne!(
+                stream_flags(loopback) & AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn a_lost_device_is_named_in_the_error() {
+        let lost = device_error(WindowsError::from_hresult(AUDCLNT_E_DEVICE_INVALIDATED));
+        assert!(lost.to_string().contains("disconnected"));
+    }
+
+    #[test]
+    fn an_unknown_device_id_fails_without_hanging() {
+        let _com = ComGuard::new().unwrap();
+        let Err(error) = open_audio_client(Some("{0.0.1.00000000}.{not-a-device}")) else {
+            panic!("an unknown id must fail");
+        };
+        assert!(format!("{error:#}").contains("not connected"), "{error:#}");
+    }
+
+    #[test]
+    #[ignore = "needs audio devices; run with --ignored to list them"]
+    fn lists_the_audio_devices() {
+        let devices = list_devices().unwrap();
+        for device in &devices {
+            println!(
+                "{:?} default={} {} ch {} Hz  {}  [{}]",
+                device.kind,
+                device.is_default,
+                device.channels,
+                device.sample_rate,
+                device.name,
+                device.id
+            );
+        }
+        assert!(devices.iter().all(|device| !device.id.is_empty()));
     }
 
     #[test]

@@ -7,6 +7,8 @@
 
 /// WASAPI loopback capture and native MP3 encoding.
 pub mod audio;
+/// Multitrack audio documents for the audio editor.
+pub mod audio_edit;
 /// Saved clips and their conversions.
 pub mod clip;
 /// The countdown overlay with a glow along the screen edges.

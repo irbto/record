@@ -66,6 +66,7 @@ export const lineIcons = {
   trash: line("M3 4h10M6 4V2h4v2M4 4l1 10h6l1-10"),
   open: line("M6 3H3v10h10v-3M9 3h4v4M13 3L7 9"),
   edit: line("M3 13l1-3 7-7 2 2-7 7z"),
+  trim: line("M4 4.5a1.5 1.5 0 1 0 0 .01M4 11.5a1.5 1.5 0 1 0 0 .01M5.2 5.4L13.5 12M5.2 10.6L13.5 4"),
   keyboard: line("M1 4h14v8H1zM4 7h1M7 7h2M11 7h1M5 10h6"),
   jump: line("M3 8h10M9 4l4 4-4 4"),
   close: line("M4 4l8 8M12 4l-8 8"),

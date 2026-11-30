@@ -1,6 +1,9 @@
 // A simulation of the engines for a plain browser. It lets the interface be
 // viewed and tested without Windows. Nothing is recorded.
 
+import { demoAudioDocBridge, openAudioEditor } from "./audio-editor";
+import { demoMedia } from "./demo-media";
+import { demoMixer } from "./mixer-demo";
 import { standInDesktop, standInSample } from "./draw";
 import { comboOf } from "./keys";
 import type { Bridge, CaptureKind, Events, FileEntry, HotkeyId, HotkeyInfo, Mode, Recorder, Region, Snapshot, VideoInfo } from "./types";
@@ -54,13 +57,29 @@ interface Session {
   parts: number;
   /** The files of the session that are listed already. */
   written: string[];
+  /** The clock of a video take: when it started, and how long it was paused. */
+  since: number;
+  pausedAt: number;
+  pausedFor: number;
 }
+
+/** What the live layers of the scene sent, for checks in the demo; `window.recordOverlay` shows it. */
+const overlayStats = { scene: null as { png: number; bitrate: number; dynamic: number } | null, patches: 0, bytes: 0, last: null as Record<string, number> | null };
+(window as unknown as { recordOverlay: typeof overlayStats }).recordOverlay = overlayStats;
 
 export function demoBridge(): Bridge {
   const handlers: { [K in keyof Events]?: ((payload: Events[K]) => void)[] } = {};
   const emit = <K extends keyof Events>(event: K, payload: Events[K]) => {
     for (const handler of handlers[event] ?? []) handler(payload);
   };
+  /** The other tabs of the preview, as the other windows of the program. */
+  const tabs = "BroadcastChannel" in window ? new BroadcastChannel("record-demo-windows") : null;
+  tabs?.addEventListener("message", (message: MessageEvent) => {
+    const data = message.data as { event?: string; payload?: Events["projectSaved"] } | null;
+    if (data?.event === "projectSaved" && data.payload) emit("projectSaved", data.payload);
+  });
+  // The audio mixer: fake programs, the stored mix, meters, own tracks.
+  const mixer = demoMixer(emit);
 
   const state: Snapshot = {
     copy: true,
@@ -117,6 +136,8 @@ export function demoBridge(): Bridge {
     ],
   };
 
+  /** Screenshots that the image editor saved in this session. */
+  const editedPictures = new Map<string, Blob>();
   const running: Partial<Record<Recorder, Session>> = {};
   let uiSettings = "{}";
   let signal = 21.4;
@@ -125,6 +146,8 @@ export function demoBridge(): Bridge {
   let playTimer = 0;
   let clipCount = 0;
   let editing: VideoInfo | null = null;
+  /** The length of each video take of this run. */
+  const takeSeconds = new Map<string, number>();
   const monitors = [
     { index: 0, width: 2560, height: 1440, primary: false, left: -2560, top: 0 },
     { index: 1, width: 1920, height: 1080, primary: true, left: 0, top: 0 },
@@ -168,13 +191,15 @@ export function demoBridge(): Bridge {
   const begin = (mode: Recorder, monitor = 1, fps = 60, region: Region | null = null): string => {
     if (running[mode]) throw mode === "audio" ? "An audio recording runs already" : "A video recording runs already";
     const name = mode === "audio" ? `recording-${stamp()}` : `recording-${stamp()}.mp4`;
-    const session: Session = { mode, name, path: `${folders[mode]}\\${name}`, timer: 0, wait: 0, frames: 0, paused: false, started: false, parts: 0, written: [] };
+    const session: Session = { mode, name, path: `${folders[mode]}\\${name}`, timer: 0, wait: 0, frames: 0, paused: false, started: false, parts: 0, written: [], since: 0, pausedAt: 0, pausedFor: 0 };
     running[mode] = session;
     let left = Math.round(state.countdownSeconds);
     if (mode === "audio") emit("sound", { kind: "starting", path: session.path, countdown: left });
     else emit("video", { kind: "starting", path: session.path, countdown: left, monitor, region });
     const launch = () => {
       session.started = true;
+      session.since = performance.now();
+      mixer.recording(mode === "audio" ? "audio" : "video", true);
       const screen = region ?? monitors.find((one) => one.index === monitor) ?? monitors[1]!;
       if (mode === "audio") emit("sound", { kind: "started", sampleRate: 48000, bitrate: 320000 });
       else emit("video", { kind: "started", width: screen.width, height: screen.height, fps });
@@ -223,6 +248,7 @@ export function demoBridge(): Bridge {
     if (!session) return;
     const event = mode === "audio" ? "sound" : "video";
     window.clearInterval(session.timer);
+    mixer.recording(mode === "audio" ? "audio" : "video", false);
     window.clearInterval(session.wait);
     window.clearTimeout(session.wait);
     if (discard && session.started && window.demoFail === "discard") {
@@ -248,7 +274,13 @@ export function demoBridge(): Bridge {
         const part = `part-${String(session.parts).padStart(3, "0")}.mp3`;
         files.audio.unshift(entry("audio", `${session.name}\\${part}`));
         emit("sound", { kind: "saved", name: part, path: `${session.path}\\${part}`, clip: false, seconds: session.frames / 48000, editable: false });
-      } else files.video.unshift(entry("video", session.name));
+      } else {
+        files.video.unshift({ ...entry("video", session.name), modifiedMs: Date.now() });
+        const paused = session.paused ? performance.now() - session.pausedAt : 0;
+        takeSeconds.set(session.path, Math.max(0.5, (performance.now() - session.since - session.pausedFor - paused) / 1000));
+      }
+      // The own tracks of the mix come before the end, as the program sends them.
+      mixer.finish(mode === "audio" ? "audio" : "video", session.path, mode === "audio" ? session.frames / 48000 : takeSeconds.get(session.path) ?? 1);
       emit(event, { kind: "stopped", file: session.name, path: session.path, error: null, discarded: false });
     }, 300);
   };
@@ -318,8 +350,62 @@ export function demoBridge(): Bridge {
     return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject("The thumbnail is empty")), "image/png"));
   };
 
+  // The audio editor can be tried from the console: __openAudioEditor().
+  window.__openAudioEditor ??= (path = `${folders.audio}\\demo-20250101-120000.mp3`) =>
+    openAudioEditor(path, {
+      say: (text) => {
+        const message = document.getElementById("message");
+        if (message) message.textContent = text;
+      },
+      onSaved: (written) => console.info("saved", written),
+    });
+
+  const demoAudio = demoAudioDocBridge();
   return {
     demo: true,
+    windowLabel: "main",
+    // The tabs of the preview stand in for the windows: a saved project is announced to the others.
+    async emitProjectSaved(saved) {
+      tabs?.postMessage({ event: "projectSaved", payload: saved });
+    },
+    // Versions: placeholders; the demo audio engine below replaces them when it has its own.
+    async audioDocDropStep() {
+      throw "Deleting a step runs in the desktop app";
+    },
+    async audioDocVersions() {
+      return [];
+    },
+    async audioDocSaveVersion() {
+      return [];
+    },
+    async audioDocSwitchVersion() {
+      throw "Versions run in the desktop app";
+    },
+    async audioDocRenameVersion() {
+      return [];
+    },
+    async audioDocDeleteVersion() {
+      return [];
+    },
+    // The audio workspace: editing, effects, live chains with automation, preview and analysis in memory.
+    ...demoAudio,
+    async audioDocSaveAs(path, format) {
+      if (!/^[a-z]:\\/i.test(path)) throw "Choose a full path to save to";
+      return `${path.replace(/\.[^.\\/]+$/, "")}.${format}`;
+    },
+    // The audio mixer.
+    ...mixer.bridge,
+    // The video project: fake folders, drawn pictures and sound shapes, and
+    // projects in the storage of the browser. Export needs the desktop program.
+    ...demoMedia({ folder: folders.video, files: () => files.video, seconds: (path) => takeSeconds.get(path) }),
+    async audioDevices() {
+      return [
+        { id: "out:speakers", name: "Speakers (what plays)", kind: "output", isDefault: true, channels: 2, sampleRate: 48000 },
+        { id: "out:headphones", name: "Headphones", kind: "output", isDefault: false, channels: 2, sampleRate: 48000 },
+        { id: "in:mic", name: "Microphone", kind: "input", isDefault: true, channels: 1, sampleRate: 48000 },
+      ];
+    },
+    async setAudioDevice() {},
     snapshot,
     async setFlag(name, value) {
       if (name === "upload" && value && !state.destination) throw "Choose an upload destination first";
@@ -405,6 +491,8 @@ export function demoBridge(): Bridge {
     async setPaused(mode, paused) {
       const session = running[mode];
       if (!session?.started) return false;
+      if (paused && !session.paused) session.pausedAt = performance.now();
+      if (!paused && session.paused) session.pausedFor += performance.now() - session.pausedAt;
       session.paused = paused;
       return paused;
     },
@@ -469,8 +557,61 @@ export function demoBridge(): Bridge {
     async files(mode) {
       return files[mode].map((file) => ({ ...file, ageSeconds: Math.max(0, Math.round((Date.now() - file.modifiedMs) / 1000)) }));
     },
-    async picture() {
-      return null;
+    async picture(path) {
+      const edited = editedPictures.get(path);
+      if (edited) return edited;
+      // The same stand-in as the thumbnail, so the preview and the browser agree.
+      return files.screenshot.some((file) => file.path === path) ? thumbnail(path, 1280) : null;
+    },
+    async setVideoScene(png, bitrate, dynamic = 0) {
+      overlayStats.scene = { png: png?.length ?? 0, bitrate, dynamic };
+      overlayStats.patches = 0;
+      overlayStats.bytes = 0;
+    },
+    async updateVideoOverlay(patch) {
+      // The demo keeps a count, so the live layers can be checked without the engine.
+      overlayStats.patches++;
+      overlayStats.bytes += patch.rgba.length;
+      overlayStats.last = { slot: patch.slot, seq: patch.seq, x: patch.x, y: patch.y, width: patch.width, height: patch.height };
+      return patch.rgba.length === patch.width * patch.height * 4 || patch.rgba.length === 0;
+    },
+    async browserSourceOpen() {},
+    async browserSourceFrame() {
+      throw "Pages are captured by the desktop program only";
+    },
+    async browserSourceReload() {},
+    async browserSourceClose() {},
+    async savePicture(path, rgb, width, height, copy) {
+      const at = files.screenshot.findIndex((file) => file.path === path);
+      if (at < 0) throw `${path} is not a file of this program`;
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const pixels = new ImageData(width, height);
+      for (let index = 0, out = 0; index < rgb.length; index += 3, out += 4) {
+        pixels.data[out] = rgb[index]!;
+        pixels.data[out + 1] = rgb[index + 1]!;
+        pixels.data[out + 2] = rgb[index + 2]!;
+        pixels.data[out + 3] = 255;
+      }
+      canvas.getContext("2d")!.putImageData(pixels, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((made) => (made ? resolve(made) : reject("The picture could not be encoded")), "image/png"),
+      );
+      let target = path;
+      if (copy) {
+        const [, stem = path, extension = ".png"] = /^(.*?)(\.\w+)?$/.exec(path) ?? [];
+        for (let count = 1; ; count++) {
+          target = `${stem}-edited${count === 1 ? "" : `-${count}`}${extension}`;
+          if (!files.screenshot.some((file) => file.path === target)) break;
+        }
+        const name = target.split("\\").pop() ?? target;
+        files.screenshot.splice(at, 0, { ...entry("screenshot", name), modifiedMs: Date.now(), sizeBytes: blob.size });
+      } else {
+        files.screenshot[at] = { ...files.screenshot[at]!, modifiedMs: Date.now(), sizeBytes: blob.size };
+      }
+      editedPictures.set(target, blob);
+      return target;
     },
     async reveal() {},
     async openFile() {},
@@ -546,6 +687,17 @@ export function demoBridge(): Bridge {
     async isMaximized() {
       return maximized;
     },
+    // A browser has no windows of the program: a screen opens in a tab of
+    // its own, named after the screen, so a second open finds the same tab.
+    async openScreenWindow(route, start = false) {
+      const opened = window.open(`${location.pathname}${start ? "?rec" : ""}#/${route}`, `record-${route}`);
+      if (!opened) location.hash = `/${route}`;
+      return Boolean(opened);
+    },
+    async setWindowRoute(route, open) {
+      return { label: "main", views: { main: { route, name: open?.name ?? "", path: open?.path ?? "", detail: open?.detail ?? "" } } };
+    },
+    async focusWindow() {},
     on(event, handler) {
       (handlers[event] ??= [] as never[]).push(handler as never);
     },

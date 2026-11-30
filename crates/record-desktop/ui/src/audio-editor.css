@@ -1,0 +1,559 @@
+/* The audio workspace (#/audio): a toolbar, the tracks with their headers,
+   the overview, the selection bar, the live scopes and the dock, in the
+   look of the program. Separations are gaps, shading and underlines: no
+   line runs down the left edge of anything. */
+
+/* ---- Layout of the screen. */
+/* The tracks run full width; the tabbed panel under them (Files, Mixer,
+   Levels, History, Spectrum) takes --audio-bottom, set by dragging its top
+   edge. */
+#audio, #audio.dock-folded { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+#audio .audio-main { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 0; min-height: 0; min-width: 0; }
+#aw { flex: 1 1 auto; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+#audio .dock-tab { padding: 0 8px; }
+
+/* The grip: the strip between the tracks and the panel. Its shaded box is
+   the whole hit area; the tabs of the panel sit below it. */
+.audio-grip { flex: none; height: 10px; margin: 2px 0 14px; border-radius: 4px; cursor: ns-resize; touch-action: none; display: grid; place-items: center; }
+.audio-grip::after { content: ""; width: 44px; height: 3px; border-radius: 2px; background: var(--dim); }
+.audio-grip:hover, .audio-grip.dragging { background: var(--hover); }
+.audio-grip:hover::after, .audio-grip.dragging::after { background: var(--cyan); }
+#audio-dock.audio-bottom { flex: none; height: var(--audio-bottom, 250px); max-height: calc(100% - 220px); display: grid; min-height: 0; }
+#audio-dock .dock-pane { padding: 18px 10px 8px; }
+#audio-dock .mixer-pane { padding: 18px 10px 6px; }
+#audio-dock .levels-pane canvas { height: 100%; }
+#audio-dock .dock-pane.spectrum { padding: 20px 12px 6px 6px; }
+/* Folded, the panel keeps one row of tabs instead of a strip at the side. */
+#audio-dock.collapsed { height: 22px; }
+#audio-dock.collapsed > .dock-tabs { position: absolute; top: -14px; flex-direction: row; align-items: center; gap: 2px; padding: 0; margin: 0; border-top: 0; }
+#audio-dock.collapsed .dock-tab { width: auto; height: 26px; padding: 0 8px; background: var(--ground); }
+#audio-dock.collapsed > .dock-fold { position: absolute; top: -14px; right: 8px; margin: 0; }
+#audio-dock > .dock-fold .deck-ic { transform: rotate(90deg); }
+#audio-dock.collapsed > .dock-fold .deck-ic { transform: rotate(-90deg); }
+
+/* The effects popover of the toolbar: the searchable list, small. */
+.aw-fx-pop { position: fixed; z-index: 55; width: 300px; height: min(440px, 70vh); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px; border: 1.5px solid var(--line); border-radius: 7px; background: #11151c; box-shadow: 0 10px 28px rgb(0 0 0 / 0.55); font-size: 12px; }
+.aw-btn.fx { display: inline-flex; align-items: center; gap: 5px; }
+
+/* The name prompt of an Untitled project, under the project title. */
+.aw-ask { position: absolute; top: 4px; left: 110px; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border: 1.5px solid var(--cyan); border-radius: 6px; background: #11151c; box-shadow: 0 8px 22px rgb(0 0 0 / 0.5); font-size: 12px; }
+.aw-ask-label { color: var(--muted); white-space: nowrap; }
+.aw-ask-input { width: 240px; height: 26px; padding: 0 7px; border: 1.5px solid var(--line); border-radius: 4px; background: var(--ground); font-size: 12px; }
+.aw-ask-input:focus { outline: 0; border-color: var(--cyan); }
+
+/* ---- Toolbar. */
+.aw-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.aw-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: #0f1218; border: 1.5px solid var(--line); border-radius: 7px; }
+.aw-group[hidden] { display: none; }
+.aw-spacer { flex: 1 1 auto; }
+.aw-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--dim); }
+.aw-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-ic.solid { fill: currentColor; stroke: none; }
+.aw-tp, .aw-icon { display: inline-grid; place-items: center; border-radius: 5px; color: var(--text); }
+.aw-tp { width: 36px; height: 34px; }
+.aw-tp .aw-ic { width: 17px; height: 17px; }
+.aw-icon { width: 30px; height: 30px; color: #b9c3d2; }
+.aw-icon.small { width: 24px; height: 24px; }
+.aw-icon.small .aw-ic { width: 14px; height: 14px; }
+.aw-tp:enabled:hover, .aw-icon:enabled:hover { background: var(--hover); color: var(--text); }
+.aw-tp:enabled:active, .aw-icon:enabled:active { background: var(--press); }
+.aw-tp:disabled, .aw-icon:disabled { color: var(--disabled); cursor: default; }
+.aw-tp.on, .aw-icon.on { background: rgb(65 214 224 / 0.16); color: var(--cyan); }
+.aw-tp.rec { color: var(--red); }
+.aw-tp.rec:enabled:hover { background: rgb(247 75 103 / 0.16); color: var(--red); }
+.aw-tp.rec.on { color: var(--red); background: rgb(247 75 103 / 0.2); }
+.aw-tp.rec:disabled { color: rgb(247 75 103 / 0.35); }
+.aw-tp[data-id="aw-pause"].on { color: var(--amber); background: rgb(244 183 73 / 0.18); }
+.aw-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.6ch; min-height: 30px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 5px; white-space: nowrap; font-size: 13px; }
+.aw-btn:enabled:hover { border-color: var(--text); background: var(--hover); }
+.aw-btn:enabled:active { background: var(--press); }
+.aw-btn:disabled { color: var(--disabled); border-color: var(--dim); cursor: default; }
+.aw-btn.small { min-height: 26px; padding: 0 9px; font-size: 12px; }
+.aw-btn.primary { border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+.aw-btn.primary:enabled:hover { background: var(--cyan); color: var(--ground); }
+.aw-btn.danger { border-color: var(--red); color: var(--red); }
+.aw-btn.danger:enabled:hover { background: var(--red); color: var(--ground); }
+.aw-btn.clip { min-height: 30px; margin-left: 4px; border-color: var(--amber); color: var(--amber); }
+.aw-btn .aw-ic { width: 14px; height: 14px; }
+.aw-setup { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 190px; padding: 0 8px; border-radius: 5px; color: #b9c3d2; font-size: 12px; }
+.aw-setup:hover { background: var(--hover); color: var(--text); }
+.aw-setup[data-open="1"] { background: var(--row); color: var(--text); }
+.aw-setup-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-caret { width: 8px; height: 8px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.aw-meter { width: 150px; height: 30px; margin: 0 4px; }
+
+/* ---- The project panel: ruler, tracks, overview. */
+.aw-project { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; padding: 12px 0 0; overflow: visible; }
+.aw.recording .aw-project { border-color: rgb(247 75 103 / 0.55); }
+.aw.recording .aw-project > .title { color: var(--red); }
+.aw-view { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; border-radius: 0 0 5px 5px; }
+.aw-ruler-row, .aw-over-row { display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); gap: 1px; padding-right: var(--aw-gutter, 0px); }
+.aw-ruler-row { height: 26px; background: var(--bar-line); }
+.aw-ruler { cursor: text; }
+.aw-corner { display: flex; align-items: center; padding: 0 10px; background: var(--bar); color: var(--muted); font-size: 11px; text-transform: uppercase; white-space: nowrap; overflow: hidden; }
+.aw-clock { color: var(--text); font-size: 13px; font-weight: 700; text-transform: none; letter-spacing: 0.02em; }
+.aw.recording .aw-clock { color: var(--red); }
+.aw-tracks { position: relative; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line) transparent; background: var(--bar); }
+.aw-over-row { height: 34px; margin-top: 1px; background: var(--bar-line); border-radius: 0 0 5px 5px; overflow: hidden; }
+.aw-over-row[hidden] { display: none; }
+.aw-over { cursor: pointer; }
+.aw-playhead, .aw-rechead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--amber); pointer-events: none; z-index: 4; will-change: transform; }
+.aw-rechead { width: 2px; background: var(--red); box-shadow: 0 0 8px rgb(247 75 103 / 0.7); }
+
+/* ---- Tracks. */
+.aw-row { position: relative; display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); gap: 1px; background: var(--bar-line); margin-bottom: 1px; min-height: 0; }
+.aw-head { display: flex; flex-direction: column; gap: 6px; padding: 7px 8px 6px 9px; background: #10141b; min-width: 0; overflow: hidden; cursor: default; }
+.aw-row.selected .aw-head { background: #14202e; }
+.aw-row.focus .aw-name { color: var(--cyan); }
+.aw-row.live .aw-head { background: #1d1016; }
+.aw-row.live .aw-name { color: var(--red); }
+.aw-row.label .aw-head { background: #13111b; }
+.aw-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.aw-num { flex: none; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center; border-radius: 4px; background: var(--row); color: var(--muted); font-size: 11px; }
+.aw-row.selected .aw-num { background: var(--cyan); color: var(--ground); font-weight: 700; }
+.aw-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 13px; }
+.aw-row.silent .aw-name { color: var(--muted); text-decoration: line-through; text-decoration-color: rgb(126 139 158 / 0.5); }
+.aw-badge { flex: none; padding: 0 5px; border-radius: 3px; font-size: 10px; line-height: 16px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: #1a202b; }
+.aw-row.live .aw-badge { color: var(--ground); background: var(--red); font-weight: 700; }
+.aw-row.label .aw-badge { color: var(--purple); }
+.aw-rename { flex: 1 1 auto; min-width: 0; height: 22px; padding: 0 6px; background: var(--ground); border: 1px solid var(--cyan); border-radius: 4px; font-size: 13px; outline: 0; }
+.aw-head-controls { display: grid; grid-template-columns: 24px 24px minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; gap: 4px 5px; }
+.aw-head-note { color: var(--muted); font-size: 11px; line-height: 1.3; }
+.aw-row.collapsed .aw-head-controls, .aw-row.collapsed .aw-head-note { display: none; }
+.aw-row.collapsed .aw-head { justify-content: center; padding-top: 4px; padding-bottom: 4px; }
+.aw-toggle { width: 24px; height: 22px; border-radius: 4px; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--muted); }
+.aw-toggle:hover { color: var(--text); border-color: var(--text); }
+.aw-toggle.mute.on { background: var(--amber); border-color: var(--amber); color: var(--ground); }
+.aw-toggle.solo.on { background: var(--green); border-color: var(--green); color: var(--ground); }
+.aw-slide { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.aw-slide input { width: 100%; height: 14px; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.aw-slide.pan input { accent-color: var(--green); }
+.aw-slide-value { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.1; }
+.aw-lane { position: relative; min-width: 0; background: var(--ground); cursor: text; }
+.aw[data-tool="envelope"] .aw-lane, .aw-tracks.env-hover .aw-lane { cursor: ns-resize; }
+.aw[data-tool="draw"] .aw-lane { cursor: crosshair; }
+.aw-row.label .aw-lane { cursor: copy; }
+.aw.busy .aw-lane, .aw.busy .aw-ruler { cursor: progress; }
+.aw-grip { position: absolute; left: 0; right: 0; bottom: -4px; height: 7px; cursor: ns-resize; z-index: 3; }
+.aw-grip:hover { background: linear-gradient(transparent 3px, rgb(65 214 224 / 0.6) 3px, rgb(65 214 224 / 0.6) 4px, transparent 4px); }
+.aw-label-input { position: absolute; top: 50%; transform: translateY(-50%); width: 170px; height: 24px; padding: 0 6px; background: #1a1530; border: 1px solid var(--purple); border-radius: 4px; font-size: 12px; outline: 0; z-index: 2; }
+.aw-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--muted); }
+.aw-empty-box { display: grid; gap: 6px; justify-items: center; max-width: 520px; }
+.aw-empty-box strong { color: var(--text); font-size: 16px; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-empty-box kbd { color: var(--cyan); }
+.aw-empty-box b { color: var(--text); }
+.aw-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.aw-empty-actions .aw-btn.primary { border-color: var(--red); color: var(--red); }
+.aw-empty-actions .aw-btn.primary:hover { background: var(--red); color: var(--ground); }
+.aw-toast { position: absolute; right: 14px; bottom: 46px; max-width: min(520px, 70%); padding: 7px 12px; border-radius: 6px; background: #151b26; border: 1px solid var(--line); box-shadow: 0 10px 24px rgb(0 0 0 / 0.5); font-size: 13px; opacity: 0; transform: translateY(6px); transition: opacity 0.15s, transform 0.15s; pointer-events: none; z-index: 6; }
+.aw-toast.show { opacity: 1; transform: none; }
+.aw-toast.bad { border-color: var(--red); color: #ffb3bf; }
+.aw-toast.good { border-color: var(--green); }
+
+/* ---- Selection bar. */
+.aw-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 32px; padding: 0 2px; font-size: 12px; }
+.aw-selbar[hidden] { display: none; }
+.aw-sel-item { display: inline-flex; align-items: center; gap: 7px; }
+.aw-sel-label { color: var(--muted); text-transform: uppercase; font-size: 11px; }
+.aw-sel-value { color: var(--text); }
+.aw-pos { color: var(--amber); font-weight: 700; font-size: 13px; }
+.aw-time { width: 14ch; height: 26px; padding: 0 7px; background: #0f1218; border: 1px solid var(--line); border-radius: 4px; font-size: 13px; outline: 0; }
+.aw-time:focus { border-color: var(--cyan); }
+.aw-chip { height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.aw-chip:hover { color: var(--text); border-color: var(--text); }
+.aw-chip.on { background: var(--cyan); border-color: var(--cyan); color: var(--ground); font-weight: 700; }
+.aw-hint { color: var(--muted); font-size: 11px; white-space: nowrap; }
+@media (max-width: 1300px) { .aw-hint { display: none; } }
+
+/* ---- Dock pages: effects and history. */
+.dock-pane.aw-effects { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 20px 8px 8px 10px; }
+.aw-fx-search { height: 30px; padding: 0 10px; background: #0f1218; border: 1px solid var(--line); border-radius: 5px; outline: 0; font-size: 13px; }
+.aw-fx-search:focus { border-color: var(--cyan); }
+.aw-fx-list { display: grid; align-content: start; gap: 1px; min-height: 0; padding-right: 2px; }
+.aw-fx-head { margin: 10px 4px 3px; padding-bottom: 3px; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-fx-head:first-child { margin-top: 2px; }
+.aw-fx { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 5px; }
+.aw-fx:hover { background: var(--hover); }
+.aw-fx-open { display: grid; gap: 1px; padding: 5px 8px; min-width: 0; }
+.aw-fx-name { font-size: 13px; }
+.aw-fx-about { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-fx.off .aw-fx-name { color: var(--disabled); }
+.aw-fx-star { width: 28px; height: 28px; display: grid; place-items: center; color: var(--dim); border-radius: 4px; }
+.aw-fx-star:hover { color: var(--amber); }
+.aw-fx-star.on { color: var(--amber); }
+.aw-fx-star.on .aw-ic { fill: currentColor; }
+.aw-fx-none { padding: 20px; color: var(--muted); text-align: center; }
+.dock-pane.aw-history-pane { padding: 20px 8px 8px 10px; }
+.aw-history { display: grid; align-content: start; gap: 1px; height: 100%; }
+.aw-step { display: grid; grid-template-columns: 3.5ch minmax(0, 1fr); align-items: center; min-height: 28px; padding: 0 8px; border-radius: 5px; }
+.aw-step:hover { background: var(--hover); }
+.aw-step-n { color: var(--muted); font-size: 11px; }
+.aw-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-step.on { background: rgb(244 183 73 / 0.16); }
+.aw-step.on .aw-step-name { color: var(--amber); font-weight: 700; }
+.aw-step.future { color: var(--disabled); }
+
+/* ---- Dialogs. */
+.aw-modal { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 0.45); }
+.aw-dialog { width: min(560px, 100%); max-height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--ground); border-color: var(--line); box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
+.aw-dialog.wide { width: min(780px, 100%); }
+.aw-dialog.small { width: min(460px, 100%); }
+.aw-dialog-body { overflow: auto; padding: 20px 18px 6px; display: grid; gap: 12px; align-content: start; scrollbar-width: thin; }
+.aw-dialog-foot { display: flex; align-items: center; gap: 8px; padding: 10px 18px 14px; }
+.aw-dialog-text { line-height: 1.5; }
+.aw-dialog-text.muted, .aw-about { color: var(--muted); font-size: 13px; }
+.aw-dialog.working .aw-dialog-body { opacity: 0.55; pointer-events: none; }
+.aw-presets { display: flex; align-items: center; gap: 6px; }
+.aw-presets .aw-select { flex: 1 1 auto; }
+.aw-select { height: 28px; padding: 0 8px; background: #0f1218; color: var(--text); border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 13px; outline: 0; }
+.aw-select.small { height: 24px; font-size: 12px; }
+.aw-select:focus { border-color: var(--cyan); }
+.aw-params { display: grid; gap: 9px; }
+.aw-param { display: grid; align-items: center; gap: 10px; }
+.aw-param.kind-number { grid-template-columns: 15ch minmax(0, 1fr) 10ch 5ch; }
+.aw-param.kind-choice, .aw-param.kind-text, .aw-param.kind-boolean { grid-template-columns: 15ch minmax(0, 1fr); }
+.aw-param.kind-boolean { justify-items: start; }
+.aw-param.kind-text:has(textarea) { align-items: start; }
+.aw-param.kind-curve { grid-template-columns: 1fr; gap: 6px; }
+.aw-param-label { color: #b9c3d2; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-slider { width: 100%; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.aw-field, .aw-text { height: 28px; width: 100%; padding: 0 7px; background: #0f1218; border: 1px solid var(--line); border-radius: 5px; outline: 0; font-size: 13px; }
+.aw-text.small { height: 26px; flex: 1 1 auto; width: auto; }
+textarea.aw-text { height: auto; padding: 6px 7px; resize: vertical; line-height: 1.35; font: inherit; font-size: 13px; color: var(--text); }
+.aw-field:focus, .aw-text:focus { border-color: var(--cyan); }
+.aw-unit { color: var(--muted); font-size: 12px; }
+.aw-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; justify-self: start; flex-wrap: wrap; }
+.aw-seg-item { height: 24px; padding: 0 10px; border-radius: 4px; color: var(--muted); font-size: 12px; }
+.aw-seg-item:hover { background: var(--hover); color: var(--text); }
+.aw-seg-item.on { background: rgb(65 214 224 / 0.16); color: var(--cyan); }
+.aw-switch { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--dim); transition: background 0.12s; }
+.aw-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.12s, background 0.12s; }
+.aw-switch.on { background: rgb(65 214 224 / 0.35); }
+.aw-switch.on::after { transform: translateX(16px); background: var(--cyan); }
+.aw-band { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 8px 10px; border-radius: 6px; background: #0f1218; }
+.aw-band .aw-param.kind-number { grid-template-columns: 9ch minmax(0, 1fr) 8ch 3ch; }
+.aw-band .aw-param.kind-choice, .aw-band .aw-param.kind-boolean { grid-template-columns: 9ch minmax(0, 1fr); }
+.aw-curve-head { display: flex; align-items: center; gap: 10px; }
+.aw-curve-readout { flex: 1 1 auto; color: var(--muted); font-size: 12px; }
+.aw-curve { height: 230px; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.aw-response { height: 120px; border-radius: 6px; }
+.aw-geq { display: flex; justify-content: space-between; gap: 4px; padding: 10px 6px 6px; border-radius: 6px; background: #0a0c10; }
+.aw-geq-band { display: grid; justify-items: center; gap: 4px; flex: 1 1 0; }
+.aw-geq-slider { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 150px; margin: 0; accent-color: var(--cyan); cursor: ns-resize; }
+.aw-geq-value { font-size: 11px; color: var(--text); }
+.aw-geq-label { font-size: 11px; color: var(--muted); }
+.aw-where { color: var(--muted); font-size: 12px; }
+.aw-problem { color: #ffb3bf; font-size: 13px; }
+.aw-progress { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.aw-progress i { width: 90px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--cyan), transparent) 0 0 / 45px 100% no-repeat, var(--dim); animation: aw-slide 1s linear infinite; }
+@keyframes aw-slide { from { background-position: -45px 0, 0 0; } to { background-position: 90px 0, 0 0; } }
+.aw-progress-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-results { display: grid; gap: 10px; }
+.aw-results:empty { display: none; }
+.aw-lines { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 13px; }
+.aw-lines dt { color: var(--muted); }
+.aw-lines dd { margin: 0; color: var(--text); }
+.aw-plot { position: relative; }
+.aw-plot canvas { height: 220px; border-radius: 6px; }
+.aw-plot-readout { position: absolute; top: 6px; right: 10px; color: var(--purple); font-size: 12px; }
+
+/* ---- Popovers: the track menu and the audio setup. */
+.aw-pop { position: fixed; z-index: 60; background: #0f1217; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 14px 32px rgb(0 0 0 / 0.65); }
+.aw-menu { display: grid; padding: 4px; min-width: 250px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.aw-menu hr { border: 0; height: 6px; margin: 0; }
+.aw-setup-pop { width: 340px; padding: 10px; display: grid; gap: 8px; }
+.aw-setup-head { display: flex; align-items: center; justify-content: space-between; }
+.aw-setup-head strong { text-transform: uppercase; font-size: 12px; letter-spacing: 0.04em; }
+.aw-devices { display: grid; gap: 2px; max-height: 300px; overflow-y: auto; }
+.aw-dev-head { margin-top: 6px; color: var(--cyan); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-dev-hint { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+.aw-dev-none { color: var(--muted); font-size: 12px; padding: 6px 4px; }
+.aw-dev { display: grid; grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 6px 8px; border-radius: 5px; }
+.aw-dev:hover { background: var(--hover); }
+.aw-dev.on { background: var(--row); }
+.aw-dev-dot { grid-row: 1 / 3; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.aw-dev.on .aw-dev-dot { border-color: var(--cyan); background: radial-gradient(var(--cyan) 0 3px, transparent 3.5px); }
+.aw-dev-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.aw-dev-meta { color: var(--muted); font-size: 11px; }
+.aw-setup-facts { display: grid; gap: 3px; margin-top: 6px; padding: 8px; border-radius: 4px; background: rgb(255 255 255 / 0.03); font-size: 12px; }
+.aw-fact { display: flex; justify-content: space-between; }
+.aw-fact span { color: var(--muted); }
+
+/* ---- Fitting the toolbar and the dock tabs at common widths. */
+.aw-icon { width: 28px; height: 30px; }
+.aw-meter { width: 104px; }
+.aw-setup { max-width: 150px; }
+@media (max-width: 1360px) { .aw-setup-name { display: none; } }
+/* A lane's canvas fills it exactly and never sizes it. */
+.aw-lane { overflow: hidden; }
+.aw-lane > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aw-ruler-row canvas, .aw-over-row canvas { min-width: 0; }
+.aw-bar { gap: 6px; }
+.aw-meter { width: 92px; }
+.aw-setup { max-width: 124px; }
+.aw-curve-head .aw-param-label, .aw-curve-head .aw-select { flex: none; }
+.menubar.wide .items { min-width: 330px; }
+.aw-tp { width: 34px; }
+.aw-group[data-group="edit"] .aw-sep { margin: 4px 1px; }
+.aw-meter { width: 84px; }
+
+/* ---- The banner of a clip from the video timeline: a raised surface, no outline. */
+#aw.clip-mode { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.aw-clipbar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px 8px 12px; border-radius: 8px; background: #172030; box-shadow: 0 6px 18px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.05); }
+.aw-clipbar.busy { opacity: 0.7; pointer-events: none; cursor: progress; }
+.aw-clipbar-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; background: rgb(72 214 147 / 0.14); color: var(--green); }
+.aw-clipbar-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.aw-clipbar-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.aw-clipbar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.aw-clipbar-title b { color: var(--green); }
+.aw-clipbar-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.aw-clipbar .aw-btn { flex: none; background: #0f1218; border-color: transparent; }
+.aw-clipbar .aw-btn:enabled:hover { border-color: transparent; background: var(--press); }
+.aw-clipbar .aw-btn.primary { background: var(--green); color: var(--ground); }
+.aw-clipbar .aw-btn.primary:enabled:hover { background: #6be3ab; color: var(--ground); }
+
+/* ---- Track header controls: Mute and Solo on one line, then gain and pan
+   each with its name, its slider and its readout. Raised surfaces, no outlines. */
+.aw-head-controls { display: grid; grid-template-columns: 3.4ch minmax(0, 1fr) 7.4ch; align-items: center; gap: 3px 6px; }
+.aw-ms { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 2px; }
+.aw-toggle { width: auto; height: 22px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: 4px; background: #1a212d; box-shadow: 0 1px 0 rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.04); color: #aeb8c7; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.aw-toggle svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-toggle span { pointer-events: none; }
+.aw-toggle:hover { background: #222b39; color: var(--text); border-color: transparent; }
+.aw-toggle:active { background: var(--press); }
+.aw-toggle.mute.on { background: var(--red); color: var(--ground); border-color: transparent; }
+.aw-toggle.solo.on { background: var(--amber); color: var(--ground); border-color: transparent; }
+.aw-slide-name { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+input.aw-slide { width: 100%; height: 14px; margin: 0; accent-color: var(--cyan); cursor: pointer; display: block; }
+input.aw-slide.pan { accent-color: var(--green); }
+.aw-slide-value { justify-self: stretch; height: 18px; padding: 0 4px; border-radius: 3px; background: #161c26; color: #c5cdd9; font-size: 10.5px; text-align: right; white-space: nowrap; overflow: hidden; cursor: default; }
+.aw-slide-value:hover { background: #1f2734; color: var(--text); }
+
+/* The ruler and the overview canvases fill rows of a fixed height: the row is
+   sized, never the canvas (an auto row let the canvas grow on every draw,
+   which pushed the overview's drawing out of its strip). */
+.aw-ruler-row, .aw-over-row { grid-template-rows: minmax(0, 1fr); }
+.aw-ruler-row > canvas, .aw-over-row > canvas { height: 100%; min-height: 0; }
+.aw-over-row { flex: none; position: relative; z-index: 2; }
+
+/* ---- The live effect chain (bottom panel "Effects") and its automation lanes.
+   Raised surfaces and soft shadows; no outlines, no accent lines; hover
+   brightens with an ease. */
+#audio-dock .dock-pane.aw-chain-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 18px 10px 8px; min-height: 0; }
+.aw-chain-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-chain-head .aw-select { max-width: 260px; }
+.aw-chain-add { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 9px; border-radius: 6px; background: #1b2433; box-shadow: 0 1px 0 rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.05); color: var(--cyan); font-size: 12px; font-weight: 700; transition: background-color 0.12s ease, color 0.12s ease; }
+.aw-chain-add svg, .aw-fx-title svg, .aw-fx-grip svg, .aw-key svg, .aw-auto-fold svg, .aw-auto-close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-chain-add:enabled:hover { background: #22304a; color: #7fe7ee; }
+.aw-chain-add:disabled { color: var(--disabled); cursor: default; }
+.aw-chip { transition: background-color 0.12s ease, color 0.12s ease; }
+.aw-chip.write.on { background: var(--red); border-color: var(--red); color: var(--ground); }
+.aw-chain-list { display: grid; align-content: start; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 2px 2px 6px; }
+.aw-chain-empty { display: grid; gap: 4px; justify-items: start; padding: 14px 4px; color: var(--muted); font-size: 12px; }
+.aw-chain-empty strong { color: var(--text); font-size: 13px; }
+.aw-chain-note { color: var(--muted); font-size: 12px; }
+.aw-fx-card { border-radius: 7px; background: #141a24; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); transition: background-color 0.14s ease, opacity 0.14s ease; }
+.aw-fx-card:hover { background: #18202c; }
+.aw-fx-card.off { opacity: 0.6; }
+.aw-fx-card.dragging { opacity: 0.4; }
+.aw-fx-card.drop { background: #1d2a3b; }
+.aw-fx-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 3px 6px; min-width: 0; }
+.aw-fx-grip { display: grid; place-items: center; width: 16px; height: 26px; color: var(--muted); cursor: grab; border-radius: 4px; transition: color 0.12s ease, background-color 0.12s ease; }
+.aw-fx-grip:hover { color: var(--text); background: rgb(255 255 255 / 0.05); }
+.aw-switch.small { width: 28px; height: 16px; flex: none; }
+.aw-switch.small::after { top: 2px; left: 2px; width: 12px; height: 12px; }
+.aw-switch.small.on::after { transform: translateX(12px); }
+.aw-fx-title { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; border-radius: 5px; font-size: 13px; font-weight: 700; transition: background-color 0.12s ease; }
+.aw-fx-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-fx-title svg { transition: transform 0.15s ease; color: var(--muted); }
+.aw-fx-card.open .aw-fx-title svg { transform: rotate(90deg); }
+.aw-fx-title:hover { background: rgb(255 255 255 / 0.05); }
+.aw-fx-badges { display: inline-flex; gap: 4px; flex: none; }
+.aw-fx-badge { padding: 0 6px; border-radius: 9px; background: rgb(244 183 73 / 0.16); color: var(--amber); font-size: 10.5px; line-height: 18px; }
+.aw-fx-badge.muted { background: rgb(126 139 158 / 0.16); color: var(--muted); }
+.aw-fx-row .aw-fx-mix { flex: 0 1 230px; min-width: 150px; display: grid; grid-template-columns: 4ch minmax(0, 1fr) 6.5ch 2.5ch; gap: 6px; }
+.aw-fx-row .aw-fx-mix .aw-param-label { font-size: 11px; color: var(--muted); }
+.aw-fx-row .aw-fx-mix .aw-field { height: 24px; font-size: 12px; }
+.aw-fx-row .aw-fx-mix .aw-unit { font-size: 11px; }
+.aw-fx-params { display: grid; gap: 6px; padding: 4px 12px 10px 30px; }
+.aw-fx-params .aw-param.kind-number { grid-template-columns: 14ch minmax(0, 1fr) 9ch 4ch 22px; }
+.aw-fx-params .aw-param.kind-choice, .aw-fx-params .aw-param.kind-boolean, .aw-fx-params .aw-param.kind-text { grid-template-columns: 14ch minmax(0, 1fr); }
+.aw-fx-params .aw-curve { height: 160px; }
+.aw-key { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 5px; color: #5d6878; transition: color 0.12s ease, background-color 0.12s ease; }
+.aw-key:hover { color: var(--text); background: rgb(255 255 255 / 0.07); }
+.aw-key.on { color: var(--amber); }
+.aw-key.on svg { fill: currentColor; }
+.aw-key.open { background: rgb(244 183 73 / 0.16); color: var(--amber); }
+
+/* The fx button of a track header. */
+.aw-fxbtn { flex: none; height: 18px; padding: 0 6px; border-radius: 4px; background: #1a212d; box-shadow: 0 1px 0 rgb(0 0 0 / 0.45); color: var(--muted); font-size: 10.5px; font-weight: 700; font-style: italic; transition: background-color 0.12s ease, color 0.12s ease; }
+.aw-fxbtn b { font-style: normal; color: inherit; }
+.aw-fxbtn:hover { background: #243042; color: var(--text); }
+.aw-fxbtn.on { background: rgb(65 214 224 / 0.18); color: var(--cyan); }
+
+/* Automation lanes: a row under the track, its header in the column of the track headers. */
+.aw-row.aw-auto { background: var(--bar-line); }
+.aw-auto-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px 0 14px; background: #121720; font-size: 11px; }
+.aw-auto-fold, .aw-auto-close { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); transition: color 0.12s ease, background-color 0.12s ease; }
+.aw-auto-fold:hover, .aw-auto-close:hover { color: var(--text); background: rgb(255 255 255 / 0.07); }
+.aw-auto-fold svg { transform: rotate(90deg); transition: transform 0.15s ease; }
+.aw-row.aw-auto.folded .aw-auto-fold svg { transform: none; }
+.aw-auto-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b9c3d2; }
+.aw-auto-name b { color: var(--amber); font-weight: 700; }
+.aw-auto-value { flex: none; padding: 0 5px; border-radius: 3px; background: #1a212d; color: var(--text); font-size: 10.5px; line-height: 17px; }
+.aw-auto-lane { background: #0d1016; }
+.aw-auto-lane canvas { cursor: copy; outline: none; }
+.aw-row.aw-auto.folded .aw-auto-lane canvas { cursor: default; }
+
+/* The engine could not keep up. */
+.aw-cpu { flex: none; padding: 0 7px; border-radius: 9px; background: var(--red); color: var(--ground); font-size: 10.5px; font-weight: 700; line-height: 18px; animation: aw-cpu-pulse 1.2s ease-in-out infinite; }
+@keyframes aw-cpu-pulse { 50% { opacity: 0.55; } }
+.aw-menu .item.head { min-height: 22px; padding-top: 4px; color: var(--cyan); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: default; }
+.aw-menu .item.head:hover, .aw-menu .item.head:focus { background: none; }
+.aw-menu { max-height: min(520px, calc(100vh - 16px)); }
+
+/* ---- No lines: every outlined box and divider of the workspace becomes a
+   tinted, raised surface; focus and selection brighten the tint. Hover eases. */
+.aw-group, .aw-btn, .aw-toggle, .aw-chip, .aw-time, .aw-fx-search, .aw-select, .aw-field, .aw-text, .aw-seg, .aw-pop, .aw-toast, .aw-fx-pop, .aw-ask, .aw-ask-input, .aw-rename, .aw-label-input { border: 0 !important; }
+.aw-group { background: #141a24; box-shadow: 0 1px 2px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.04); }
+.aw-sep { width: 6px; margin: 0; background: none; }
+.aw-btn { background: #1a212d; box-shadow: 0 1px 2px rgb(0 0 0 / 0.45); transition: background-color 0.14s ease, color 0.14s ease; }
+.aw-btn:enabled:hover { background: #242e3e; }
+.aw-btn:disabled { background: #141920; }
+.aw-btn.primary { background: rgb(65 214 224 / 0.16); }
+.aw-btn.primary:enabled:hover { background: var(--cyan); color: var(--ground); }
+.aw-btn.danger { background: rgb(247 75 103 / 0.16); }
+.aw-btn.clip { background: rgb(244 183 73 / 0.16); }
+.aw-empty-actions .aw-btn.primary { background: rgb(247 75 103 / 0.16); }
+.aw-chip { background: #1a212d; transition: background-color 0.14s ease, color 0.14s ease; }
+.aw-chip:hover { background: #242e3e; }
+.aw-time, .aw-fx-search, .aw-select, .aw-field, .aw-text, .aw-ask-input { background: #161c26; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45); transition: background-color 0.14s ease; }
+.aw-time:hover, .aw-fx-search:hover, .aw-select:hover, .aw-field:hover, .aw-text:hover { background: #1b2230; }
+.aw-time:focus, .aw-fx-search:focus, .aw-select:focus, .aw-field:focus, .aw-text:focus, .aw-ask-input:focus { background: #1d2a3a; }
+.aw-rename { background: #1d2a3a; }
+.aw-label-input { background: #2a2145; }
+.aw-seg { background: #141a24; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.4); }
+.aw-seg-item { transition: background-color 0.14s ease, color 0.14s ease; }
+.aw-seg-item.on { background: rgb(65 214 224 / 0.2); color: var(--text); box-shadow: none; }
+.aw-pop, .aw-fx-pop { background: #131820; }
+.aw-ask { background: #172030; }
+.aw-toast.bad { background: #2a1219; }
+.aw-toast.good { background: #10241b; }
+.aw-dev-dot { border: 0; background: #2a313d; }
+.aw-dev.on .aw-dev-dot { background: radial-gradient(var(--cyan) 0 3px, #1d3a40 3.5px); }
+.aw-menu hr { border: 0; height: 6px; margin: 0; }
+.aw-fx-head { border: 0; padding: 3px 6px; border-radius: 4px; background: #151b25; }
+/* The project: a raised surface, its name on a tinted tab; red tint while recording. */
+.aw-project.panel { border-color: transparent; background: #0f131a; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
+.aw-project.panel > .title { background: #1a2230; border-radius: 5px; padding: 1px 8px; }
+.aw.recording .aw-project.panel { border-color: transparent; background: #170f13; }
+
+/* ---- The overview: zoom controls at its left end, the visible window as a
+   box with two grips that size it. */
+.aw-over-row { height: 38px; }
+.aw-over-corner { gap: 6px; padding: 0 6px; justify-content: flex-start; }
+.aw-over-corner .aw-group { box-shadow: none; background: #161c26; padding: 1px; gap: 1px; }
+.aw-over-corner .aw-icon { width: 26px; height: 26px; }
+.aw-over-corner .aw-icon .aw-ic { width: 14px; height: 14px; }
+.aw-over-area { position: relative; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
+.aw-over-area > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aw-over-win { position: absolute; top: 2px; bottom: 2px; left: 0; border-radius: 5px; background: rgb(226 232 240 / 0.13); box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.22); cursor: grab; transition: background-color 0.15s ease; }
+.aw-over-win:hover { background: rgb(226 232 240 / 0.19); }
+.aw-over-area.panning, .aw-over-area.panning .aw-over-win { cursor: grabbing; }
+.aw-over-area.sizing, .aw-over-area.sizing .aw-over-win { cursor: ew-resize; }
+.aw-over-grip { position: absolute; top: 50%; width: 10px; height: 24px; margin-top: -12px; border-radius: 4px; background: rgb(226 232 240 / 0.55); box-shadow: 0 1px 3px rgb(0 0 0 / 0.5); cursor: ew-resize; transition: background-color 0.15s ease, transform 0.15s ease; }
+.aw-over-grip.left { left: 2px; }
+.aw-over-grip.right { right: 2px; }
+.aw-over-grip:hover, .aw-over-area.sizing .aw-over-grip { background: var(--cyan); transform: scaleY(1.12); }
+/* The window box keeps a minimum width that holds both grips. */
+.aw-over-win { min-width: 30px; }
+
+/* ---- Effects: the far right of the toolbar, lit only when there is audio selected. */
+.aw-btn.fx.off { color: var(--disabled); background: #141920; cursor: default; }
+.aw-btn.fx.off:hover { background: #171d25; }
+/* No dead row above the workspace while nothing records. */
+#audio:has(> #transport-audio[hidden]) { row-gap: 0; }
+
+/* ---- Tracks told apart: every other header a little lighter; the selected keeps its look. */
+.aw-row.alt:not(.selected) .aw-head { background: #141a23; }
+
+/* ---- + Add track under the last track, and the + in the header corner. */
+.aw-addrow { display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); padding: 6px 0 10px; }
+.aw-addrow[hidden] { display: none; }
+.aw-addtrack { justify-self: stretch; margin: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border-radius: 6px; background: #141a24; box-shadow: 0 1px 2px rgb(0 0 0 / 0.4); color: var(--muted); font-size: 12px; font-weight: 700; transition: background-color 0.15s ease, color 0.15s ease; }
+.aw-addtrack:hover { background: #1d2635; color: var(--cyan); }
+.aw-addtrack .aw-ic { width: 13px; height: 13px; }
+.aw-corner.aw-clock { justify-content: space-between; gap: 6px; padding-right: 4px; }
+.aw-clock-text { overflow: hidden; text-overflow: ellipsis; }
+.aw-add-corner { flex: none; width: 22px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: #1a212d; color: var(--muted); transition: background-color 0.15s ease, color 0.15s ease; }
+.aw-add-corner:hover { background: #243042; color: var(--cyan); }
+.aw-add-corner .aw-ic { width: 12px; height: 12px; }
+
+/* ---- History: a folder per track, with its count; the current step tinted. */
+.aw-hfolder { display: grid; gap: 1px; border-radius: 6px; background: #121720; padding: 2px; }
+.aw-hfolder.here { background: rgb(244 183 73 / 0.12); }
+.aw-hfolder-head { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 26px; padding: 0 8px; border-radius: 5px; color: #b9c3d2; font-size: 12px; font-weight: 700; transition: background-color 0.15s ease; }
+.aw-hfolder-head:hover { background: rgb(255 255 255 / 0.05); }
+.aw-hfolder-head .aw-ic { width: 14px; height: 14px; color: var(--muted); }
+.aw-hfolder-head.open .aw-ic { color: var(--amber); }
+.aw-hfolder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-hfolder-count { padding: 0 6px; border-radius: 8px; background: #1d2532; color: var(--muted); font-size: 10.5px; line-height: 16px; }
+.aw-hfolder-body { display: grid; gap: 1px; padding-left: 14px; }
+.aw-hfolder-body[hidden] { display: none; }
+.aw-step { transition: background-color 0.15s ease; }
+.aw-step.on { box-shadow: none; background: rgb(244 183 73 / 0.16); }
+
+/* ---- Bottom panel tabs: the chosen one tinted, all four sides at most. */
+#audio-dock .dock-tab { transition: background-color 0.15s ease, color 0.15s ease; }
+#audio-dock .dock-tab[aria-selected="true"] { background: #1a2230; box-shadow: none; }
+
+/* ---- Controls: every control on one full-screen page under the title bar. */
+.aw-controls { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgb(10 12 16 / 0.97); backdrop-filter: blur(6px); }
+.aw-controls-head { display: flex; align-items: center; gap: 14px; padding: 16px 24px 12px; }
+.aw-controls-title { font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); }
+.aw-controls-search { flex: 0 1 520px; height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: #161c26; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45); color: var(--text); font: inherit; font-size: 14px; outline: 0; transition: background-color 0.15s ease; }
+.aw-controls-search:focus { background: #1d2a3a; }
+.aw-controls-hint { flex: 1 1 auto; color: var(--muted); font-size: 12px; }
+.aw-controls-body { overflow-y: auto; padding: 4px 24px 24px; display: grid; align-content: start; gap: 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.aw-controls-section { display: grid; gap: 8px; }
+.aw-controls-section-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text); }
+.aw-controls-section-title .aw-ic { width: 15px; height: 15px; color: var(--cyan); }
+.aw-controls-group { margin: 4px 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.aw-controls-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.aw-tile { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 54px; padding: 8px 12px; border-radius: 8px; background: #141a24; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); text-align: left; transition: background-color 0.15s ease, transform 0.15s ease; }
+.aw-tile > .aw-ic { width: 20px; height: 20px; justify-self: center; color: var(--cyan); }
+.aw-tile:hover { background: #1c2533; }
+.aw-tile:active { transform: translateY(1px); }
+.aw-tile.off { opacity: 0.45; cursor: default; }
+.aw-tile.off:hover { background: #141a24; }
+.aw-tile-text { display: grid; gap: 2px; min-width: 0; }
+.aw-tile-name { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-tile-about { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-controls-none { color: var(--muted); padding: 30px; text-align: center; }
+
+/* ---- File actions at the right of the toolbar: Dot Glow buttons with a soft
+   drop shadow; a timeline clip's name beside them. */
+.aw-fileslot { display: inline-flex; align-items: center; gap: 6px; }
+.aw-fileslot.busy { opacity: 0.6; pointer-events: none; cursor: progress; }
+.aw-slot-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--green); font-size: 12px; font-weight: 700; padding: 0 4px; }
+.aw-filebtn { --dither-tone: var(--muted); --dither-base: #171c25; height: 30px; padding: 0 13px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--dither-tone) 35%, transparent); background-color: var(--dither-base); color: var(--text); font-size: 12.5px; font-weight: 700; white-space: nowrap; box-shadow: 0 3px 8px rgb(0 0 0 / 0.45), 0 1px 0 rgb(0 0 0 / 0.5); transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease; }
+.aw-filebtn:enabled:hover { filter: brightness(1.18); box-shadow: 0 5px 12px rgb(0 0 0 / 0.5), 0 1px 0 rgb(0 0 0 / 0.5); }
+.aw-filebtn:enabled:active { transform: translateY(1px); box-shadow: 0 1px 3px rgb(0 0 0 / 0.5); }
+.aw-filebtn:disabled { filter: saturate(0.2) brightness(0.8); color: var(--disabled); cursor: default; box-shadow: none; }
+.aw-filebtn.add { --dither-tone: var(--cyan); color: #bff6fa; }
+.aw-filebtn.replace { --dither-tone: var(--green); color: #c9f7df; }
+.aw-filebtn.neutral { --dither-tone: var(--muted); }
+
+/* ---- The Processed and Write toggles: Dot Glow while on (cyan, record red), plain while off. */
+.aw-fxtoggle { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px 0 9px; border-radius: 6px; background-color: #1a212d; color: var(--muted); font-size: 12px; font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / 0.4); transition: filter 0.15s ease, color 0.15s ease, background-color 0.15s ease; }
+.aw-fxtoggle svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-fxtoggle:hover { background-color: #222b39; color: var(--text); }
+.aw-fxtoggle.on { --dither-base: #151b25; border: 1px solid color-mix(in srgb, var(--dither-tone) 40%, transparent); }
+.aw-fxtoggle.on:hover { filter: brightness(1.15); }
+.aw-fxtoggle.processed.on { --dither-tone: var(--cyan); color: #bff6fa; }
+.aw-fxtoggle.write.on { --dither-tone: var(--red); color: #ffc2cd; }
+
+/* ---- The dot of unsaved changes, by the file actions; the name of what is open lives in the window title. */
+.aw-dirty-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px rgb(244 183 73 / 0.18); flex: none; }
+.aw-dirty-dot[hidden] { display: none; }
+.aw-project.panel { padding-top: 4px; }

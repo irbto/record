@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Lets the main window call the commands of record, receive its events, and move by its own title bar.",
-  "windows": ["main"],
+  "description": "Lets the main window and the screen windows call the commands of record, receive its events, and move by their own title bars.",
+  "windows": ["main", "screen-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

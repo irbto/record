@@ -14,12 +14,18 @@
 //! the program records, and [`tray`] draws it. A second start shows the
 //! window of the first copy, and `--quit` asks the first copy to exit.
 
+pub mod audio_editing;
+pub mod audio_live;
+pub mod browser_source;
 pub mod commands;
 pub mod editing;
 pub mod engines;
 pub mod files;
+pub mod mixer;
 pub mod payload;
 pub mod recording;
+pub mod screens;
+pub mod timeline;
 pub mod tray;
 
 use record_core::screenshot::CaptureMode;
@@ -159,6 +165,10 @@ pub fn run() {
             }
             app.manage(AppState::start());
             app.manage(EditState::default());
+            app.manage(timeline::TimelineState::load());
+            app.manage(browser_source::BrowserSources::default());
+            app.manage(mixer::MixerState::load());
+            app.manage(screens::WindowRoutes::default());
             commands::forward_captures(app.handle());
             add_tray(app)?;
             if !has_argument(&arguments, HIDDEN_ARGUMENT) {
@@ -166,10 +176,34 @@ pub fn run() {
             }
             Ok(())
         })
+        // A camera source asks for the camera. The program's own window gets
+        // it without the WebView2 prompt, since the user chose the camera in
+        // the program; Windows still applies its camera privacy setting.
+        // Every other page and every other kind keeps the default.
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            let own = webview.label() == commands::MAIN_WINDOW
+                || screens::is_screen_window(webview.label());
+            if own && kind == PermissionKind::Camera {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Default
+            }
+        })
         .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                screens::forget_window(window.app_handle(), window.label());
+                return;
+            }
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };
+            // A screen window just closes. A recording it started keeps
+            // running, and the activity panel of any window can stop it.
+            // Only the main window hides to the tray or ends the program.
+            if window.label() != commands::MAIN_WINDOW {
+                return;
+            }
             let Some(state) = window.try_state::<AppState>() else {
                 return;
             };
@@ -177,9 +211,10 @@ pub fn run() {
                 // The program stays in the tray and keeps its hotkeys.
                 api.prevent_close();
                 let _ = window.hide();
-            } else if state.hold_window() {
-                // Every recording that runs must close its file first. The
-                // program exits when the last file is saved.
+            } else {
+                // The program ends, with its screen windows. Every recording
+                // that runs must close its file first; the program exits
+                // when the last file is saved.
                 api.prevent_close();
                 commands::request_quit(window.app_handle());
             }
@@ -212,12 +247,29 @@ pub fn run() {
             commands::thumbnail,
             commands::ui_settings,
             commands::set_ui_settings,
+            commands::audio_devices,
+            commands::set_audio_device,
+            mixer::audio_apps,
+            mixer::get_audio_mix,
+            mixer::set_audio_mix,
+            mixer::set_audio_source_level,
+            mixer::set_audio_monitor,
             commands::copy_picture,
+            commands::save_picture,
+            commands::set_video_scene,
+            commands::update_video_overlay,
+            browser_source::browser_source_open,
+            browser_source::browser_source_frame,
+            browser_source::browser_source_reload,
+            browser_source::browser_source_close,
             commands::quit,
             commands::close_window,
             commands::minimize,
             commands::toggle_maximize,
             commands::is_maximized,
+            screens::open_screen_window,
+            screens::set_window_route,
+            screens::focus_window,
             editing::save_clip,
             editing::clip_waveform,
             editing::play_clip,
@@ -228,6 +280,34 @@ pub fn run() {
             editing::editor_frame,
             editing::editor_waveform,
             editing::export_video,
+            audio_editing::audio_doc_open,
+            audio_editing::audio_doc_close,
+            audio_editing::audio_doc_info,
+            audio_editing::audio_doc_edit,
+            audio_editing::audio_doc_peaks,
+            audio_editing::audio_doc_play,
+            audio_editing::audio_doc_stop,
+            audio_editing::audio_doc_save,
+            audio_editing::audio_doc_save_as,
+            audio_editing::audio_doc_preview,
+            audio_editing::audio_doc_analyze,
+            audio_live::audio_doc_live_effects,
+            audio_live::audio_doc_processed_peaks,
+            audio_live::audio_doc_position,
+            timeline::pick_media_folder,
+            timeline::pick_media_files,
+            timeline::media_folders,
+            timeline::list_media,
+            timeline::probe_media,
+            timeline::source_frame,
+            timeline::source_waveform,
+            timeline::save_project,
+            timeline::open_project,
+            timeline::list_projects,
+            timeline::export_timeline,
+            timeline::cancel_export,
+            timeline::play_timeline_audio,
+            timeline::stop_timeline_audio,
         ])
         .run(tauri::generate_context!())
         .expect("the desktop program could not start");

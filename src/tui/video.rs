@@ -268,6 +268,7 @@ impl VideoApp {
                 VideoEvent::Notice(message) => self.notice = Some(message),
                 VideoEvent::Finalizing => self.state = CaptureState::Finalizing,
                 VideoEvent::Saved(summary) => self.open_video_editor(summary),
+                VideoEvent::Levels { .. } => {}
             }
         }
     }

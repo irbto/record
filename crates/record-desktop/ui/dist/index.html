@@ -5,115 +5,253 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>record</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="screens.css">
+<link rel="stylesheet" href="image-editor.css">
+<link rel="stylesheet" href="inspector.css">
+<link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="audio-editor.css">
+<link rel="stylesheet" href="audio-mixer.css">
+<link rel="stylesheet" href="scene-editor.css">
+<link rel="stylesheet" href="dither.css">
 </head>
 <body>
 <div class="app">
   <!-- The title bar replaces the frame of the system: drag it to move the
-       window, double-click it to maximize. -->
+       window, double-click it to maximize. It holds the screen button and
+       the menus at the left, and the activity and the window buttons at the
+       right. The empty parts between them move the window. -->
   <header class="titlebar" data-tauri-drag-region="deep">
-    <svg class="app-icon" viewBox="0 0 16 16" aria-hidden="true">
-      <path fill="#41d6e0" d="M1 7h2v2H1zM4 4h2v2H4zM4 7h2v2H4zM4 10h2v2H4z"/>
-      <path fill="#f74b67" d="M7 1h2v2H7zM7 4h2v2H7zM7 7h2v2H7zM7 10h2v2H7zM7 13h2v2H7z"/>
-      <path fill="#48d693" d="M10 4h2v2h-2zM10 7h2v2h-2zM10 10h2v2h-2zM13 7h2v2h-2z"/>
-    </svg>
-    <nav class="menubar" id="menubar" role="menubar" aria-label="Program menu" data-tauri-drag-region="false"></nav>
-    <div class="window-buttons" data-tauri-drag-region="false">
+    <div class="tb-left">
+      <!-- The program icon and the name of this screen. It opens the
+           screens: Home, audio, video, screenshot. -->
+      <button type="button" class="nav-button" id="nav-button" aria-haspopup="dialog" aria-controls="nav" aria-expanded="false" data-id="nav-button" data-tauri-drag-region="false">
+        <svg class="app-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path fill="#41d6e0" d="M1 7h2v2H1zM4 4h2v2H4zM4 7h2v2H4zM4 10h2v2H4z"/>
+          <path fill="#f74b67" d="M7 1h2v2H7zM7 4h2v2H7zM7 7h2v2H7zM7 10h2v2H7zM7 13h2v2H7z"/>
+          <path fill="#48d693" d="M10 4h2v2h-2zM10 7h2v2h-2zM10 10h2v2h-2zM13 7h2v2h-2z"/>
+        </svg>
+        <span class="nav-name" id="nav-name">Home</span>
+        <span class="nav-file" id="nav-file" hidden></span>
+        <span class="nav-rec" id="nav-rec" hidden></span>
+        <svg class="nav-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 4l2.5 2.5L7.5 4"/></svg>
+      </button>
+      <nav class="menubar" id="menubar" role="menubar" aria-label="Program menu" data-tauri-drag-region="false"></nav>
+    </div>
+    <div class="tb-right">
+      <!-- What records now, and what happened. The panel lists each
+           recording with its controls, and the recent events. -->
+      <div class="activity-wrap" data-tauri-drag-region="false">
+        <button type="button" class="activity dither" id="activity" aria-haspopup="true" aria-controls="activity-panel" data-id="activity"><span id="activity-count"></span><span class="unseen" id="activity-unseen" hidden></span></button>
+        <div class="panel popover" id="activity-panel" role="dialog" aria-label="Activity" hidden>
+          <span class="title">Activity</span>
+          <div class="body">
+            <div class="viewings" id="activity-viewing"></div>
+            <div class="acts" id="activity-list"></div>
+            <div class="events-head"><span>Events</span><button type="button" class="tiny" id="events-clear" data-id="events-clear">Clear all</button></div>
+            <div class="events scroll" id="activity-events"></div>
+          </div>
+        </div>
+      </div>
+      <div class="window-buttons" data-tauri-drag-region="false">
       <button type="button" id="win-min" aria-label="Minimize" title="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
       <button type="button" id="win-max" aria-label="Maximize" title="Maximize">
         <svg class="grow" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg>
         <svg class="shrink" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y="2.5" width="7" height="7" rx="1"/><path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/></svg>
       </button>
       <button type="button" id="win-close" class="close" aria-label="Close" title="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+      </div>
     </div>
   </header>
 
-  <header class="tabs">
-    <span class="brand">record</span>
-    <nav class="tablist" role="tablist" aria-label="Screens">
-      <a class="tab" role="tab" href="#/" data-route="home"></a>
-      <a class="tab" role="tab" href="#/audio" data-route="audio"></a>
-      <a class="tab" role="tab" href="#/video" data-route="video"></a>
-      <a class="tab" role="tab" href="#/screenshot" data-route="screenshot"></a>
-    </nav>
-    <!-- What records now. The panel lists each recording with its controls. -->
-    <div class="activity-wrap">
-      <button type="button" class="activity" id="activity" aria-haspopup="true" aria-controls="activity-panel" data-id="activity"><span id="activity-count"></span></button>
-      <div class="panel popover" id="activity-panel" hidden><span class="title">Activity</span><div class="body" id="activity-list"></div></div>
+  <!-- The screens: a card for each, under the screen button. The script
+       fills it. A click outside it closes it. -->
+  <div class="nav-layer" id="nav" hidden>
+    <div class="nav-sheet" role="dialog" aria-modal="true" aria-label="Screens">
+      <div class="nav-cards" id="nav-cards" role="listbox" aria-label="Screens"></div>
+      <div class="nav-foot">
+        <label class="nav-pref"><input type="checkbox" id="nav-windows" data-id="nav-windows"><span>Open screens in new windows</span></label>
+        <span class="nav-keys"><kbd>Enter</kbd> open <kbd>Shift+Enter</kbd> other way <kbd>Esc</kbd> close</span>
+      </div>
     </div>
-  </header>
+  </div>
 
   <main>
     <!-- Home. -->
     <section class="view" id="home" aria-label="Home">
+      <!-- The head of home: what the program holds, at a glance. -->
+      <header class="home-head">
+        <div class="home-hello"><strong>What do you want to make?</strong><span>Record first, then edit in the same screen.</span></div>
+        <div class="home-stats" id="home-stats"></div>
+      </header>
       <div class="choices">
-        <a class="panel choice cyan" href="#/audio" data-mode="audio">
-          <span class="title">System audio</span>
+        <a class="choice cyan" href="#/audio" data-mode="audio">
+          <span class="badge" id="badge-audio" hidden></span>
           <canvas id="art-audio" aria-hidden="true"></canvas>
-          <strong>Record audio</strong>
-          <span class="meta"><span>MP3 320 kbps</span><kbd>Ctrl+1</kbd></span>
+          <span class="choice-body">
+            <span class="choice-kind">System audio</span>
+            <strong>Record audio</strong>
+            <span class="choice-about">Record what plays and your mics, mix devices and apps, then edit on tracks.</span>
+            <span class="choice-feats"><i>Mixer</i><i>Tracks</i><i>Effects</i></span>
+            <span class="meta"><span>MP3 · 320 kbps</span><kbd>Ctrl+1</kbd></span>
+          </span>
         </a>
-        <a class="panel choice green" href="#/video" data-mode="video">
-          <span class="title">Screen capture</span>
+        <a class="choice green" href="#/video" data-mode="video">
+          <span class="badge" id="badge-video" hidden></span>
           <canvas id="art-video" aria-hidden="true"></canvas>
-          <strong>Record video</strong>
-          <span class="meta"><span>H.264 AAC</span><kbd>Ctrl+2</kbd></span>
+          <span class="choice-body">
+            <span class="choice-kind">Screen capture</span>
+            <strong>Record video</strong>
+            <span class="choice-about">Record a screen with live layers, cut takes on a timeline, export for any platform.</span>
+            <span class="choice-feats"><i>Layers</i><i>Timeline</i><i>Export</i></span>
+            <span class="meta"><span>H.264 · display or region</span><kbd>Ctrl+2</kbd></span>
+          </span>
         </a>
-        <a class="panel choice purple" href="#/screenshot" data-mode="screenshot">
-          <span class="title">Screenshot</span>
+        <a class="choice purple" href="#/screenshot" data-mode="screenshot">
+          <span class="badge" id="badge-screenshot" hidden></span>
           <canvas id="art-shot" aria-hidden="true"></canvas>
-          <strong>Screenshot</strong>
-          <span class="meta"><span id="card-format">PNG</span><kbd>Ctrl+3</kbd></span>
+          <span class="choice-body">
+            <span class="choice-kind">Screenshot</span>
+            <strong>Take a screenshot</strong>
+            <span class="choice-about">Capture a region, window or screen, then mark it up in the image editor.</span>
+            <span class="choice-feats"><i>Editor</i><i>Copy</i><i>Auto</i></span>
+            <span class="meta"><span><span id="card-format">PNG</span> · region, window, screen</span><kbd>Ctrl+3</kbd></span>
+          </span>
         </a>
       </div>
       <div class="panel browser recent"><span class="title">Recent files</span><div class="tools" id="recent-tools"></div><div class="body scroll files" id="recent"></div></div>
       <div class="panel hotkeys"><span class="title">Global hotkeys</span><div class="tools" id="hotkeys-tools"></div><div class="body rows" id="hotkeys"></div></div>
     </section>
 
-    <!-- System audio: the scopes and the levels, the files underneath. -->
+    <!-- System audio: one workspace that records into tracks and edits
+         them (audio-workspace.ts builds #aw: the toolbar, the tracks, the
+         overview and the selection bar). Under it the live scopes that the
+         user pops in or out, and the levels; at the right the dock with the
+         recordings, the effects, the history and the spectrum. -->
     <section class="view" id="audio" aria-label="System audio">
       <div class="transport" id="transport-audio"></div>
-      <div class="panel cyan scope-left"><span class="title">Left</span><div class="body"><canvas id="scope-left"></canvas></div></div>
-      <div class="panel green scope-right"><span class="title">Right</span><div class="body"><canvas id="scope-right"></canvas></div></div>
-      <div class="panel purple spectrum"><span class="title">Spectrum</span><div class="body"><canvas id="spectrum"></canvas></div></div>
-      <div class="meters">
-        <div class="meter cyan"><span>L</span><span class="db" id="db-left"></span><div class="track"><i id="bar-left"></i></div></div>
-        <div class="meter green"><span>R</span><span class="db" id="db-right"></span><div class="track"><i id="bar-right"></i></div></div>
+      <!-- The tracks run full width. Under them, one panel with tabs: the
+           recordings, the mixer, the levels, the history and the spectrum.
+           Its top edge drags to resize it. Effects are in the menus and in
+           the Effects popover of the toolbar. -->
+      <div class="audio-main">
+        <div id="aw"></div>
+        <div class="audio-grip" id="audio-grip" role="separator" aria-orientation="horizontal" aria-label="Resize the panel below the tracks" title="Drag to resize the panel below · double-click resets" tabindex="0"></div>
+        <div class="panel cyan dock audio-bottom" id="audio-dock">
+          <div class="dock-tabs" role="tablist" aria-label="Panels">
+            <button type="button" role="tab" class="dock-tab" data-pane="recordings" title="The recordings: open one as the project, or import it as a track"><span class="tab-name">Files</span><span class="dock-count" id="audio-files-count"></span></button>
+            <button type="button" role="tab" class="dock-tab green" data-pane="mixer" title="The mixer: the devices and programs a recording takes sound from, with their levels"><span class="tab-name">Mixer</span><span class="dock-count" id="audio-mixer-count"></span></button>
+            <button type="button" role="tab" class="dock-tab cyan" data-pane="chain" title="The live effect chain of the focused track, with its automation"><span class="tab-name">Effects</span><span class="dock-count" id="aw-chain-count"></span></button>
+            <button type="button" role="tab" class="dock-tab" data-pane="levels" title="Levels of the recording, left and right"><span class="tab-name">Levels</span></button>
+            <button type="button" role="tab" class="dock-tab amber" data-pane="history" title="The undo history: click a step to go back to it"><span class="tab-name">History</span></button>
+            <button type="button" role="tab" class="dock-tab purple" data-pane="spectrum" title="Spectrum"><span class="tab-name">Spectrum</span></button>
+          </div>
+          <div class="dock-pane browser" role="tabpanel" data-pane="recordings">
+            <div class="dock-bar"><span class="dock-head" id="audio-files-title">Recordings</span><div class="tools" id="audio-tools"></div></div>
+            <div class="scroll files" id="audio-files"></div>
+          </div>
+          <div class="dock-pane mixer-pane" role="tabpanel" data-pane="mixer" id="audio-mixer"></div>
+          <div class="dock-pane aw-chain-pane" role="tabpanel" data-pane="chain" id="aw-chain"></div>
+          <div class="dock-pane levels-pane" role="tabpanel" data-pane="levels"><canvas id="meters" title="Peak level with a held peak. Click to reset the held peaks and the clip lights."></canvas></div>
+          <div class="dock-pane aw-history-pane" role="tabpanel" data-pane="history" id="aw-history"></div>
+          <div class="dock-pane spectrum" role="tabpanel" data-pane="spectrum"><canvas id="spectrum"></canvas></div>
+        </div>
       </div>
-      <div class="panel browser pool"><span class="title" id="audio-files-title">Recordings</span><div class="tools" id="audio-tools"></div><div class="body scroll files" id="audio-files"></div></div>
+      <div class="aw-fx-pop" id="aw-effects" role="dialog" aria-label="Effects" hidden></div>
     </section>
 
-    <!-- Screen capture: the viewer, the source or the inspector beside it,
-         the timeline under it, and the media pool at the bottom. -->
+    <!-- Screen capture: one page that records and edits. The viewer shows
+         the live screen, a file of the media pool, or the timeline; the dock
+         beside it holds the recorder's pages or the editor's; the timeline
+         of the project runs under both, and each take lands on it. -->
     <section class="view" id="video" aria-label="Screen capture">
       <div class="transport" id="transport-video"></div>
       <div class="panel green picture">
-        <span class="title" id="picture-title">Viewer</span>
-        <div class="body">
-          <canvas id="desktop" class="live-only"></canvas>
-          <canvas id="editor-picture" class="edit-only"></canvas>
-          <p class="empty" id="desktop-empty" hidden></p>
-          <p class="empty" id="editor-empty" hidden></p>
+        <!-- Two pages in the place of the viewer: the picture, and the sound sources of the recording. -->
+        <div class="picture-tabs" role="tablist" aria-label="Viewer pages">
+          <button type="button" role="tab" class="dock-tab" data-view="viewer" title="The picture: live, a source, or the timeline"><span class="tab-name" id="picture-title">Viewer</span></button>
+          <button type="button" role="tab" class="dock-tab" data-view="audio" title="The devices and programs the recording takes sound from, and their levels"><span class="tab-name">Audio sources</span><span class="dock-count" id="audio-sources-count"></span></button>
+        </div>
+        <div class="body audio-sources" id="audio-sources" role="tabpanel" hidden></div>
+        <div class="body viewer" role="tabpanel">
+          <!-- The head of the viewer: Live, Source or Timeline, what it shows, and the timecode. -->
+          <div class="viewer-head">
+            <div class="seg vmode" id="viewer-mode" role="group" aria-label="Viewer"></div>
+            <span class="viewer-name" id="viewer-name"></span>
+            <span class="viewer-tc" id="viewer-tc">00:00:00:00</span>
+          </div>
+          <div class="stage">
+            <canvas id="desktop" class="live-only"></canvas>
+            <canvas id="editor-picture" class="edit-only"></canvas>
+            <div class="hud live-only" id="rec-hud"></div>
+            <p class="empty" id="desktop-empty" hidden></p>
+          </div>
+          <div class="viewer-foot edit-only" id="editor-transport"></div>
         </div>
       </div>
-      <div class="side">
-        <div class="panel live-only"><span class="title">Source</span><div class="body rows" id="sources"></div></div>
-        <div class="panel live-only"><span class="title">Output</span><div class="body rows" id="video-settings"></div></div>
-        <div class="transport edit-only" id="editor-bar"></div>
-        <div class="panel fields edit-only"><span class="title">Inspector</span><div class="body scroll" id="editor-fields"></div><div class="actions" id="editor-actions"></div></div>
+      <!-- The dock: one panel with its pages as tabs set into the top edge,
+           as the inspector, media pool and color pages of a finishing suite. -->
+      <div class="panel side dock" id="dock">
+        <div class="dock-tabs" role="tablist" aria-label="Panels">
+          <button type="button" role="tab" class="dock-tab live-only" data-pane="source" title="What the recording captures"><span class="tab-name">Source</span></button>
+          <button type="button" role="tab" class="dock-tab live-only" data-pane="layers" title="Text, pictures and shapes over the recording"><span class="tab-name">Layers</span><span class="dock-count" id="layers-count"></span></button>
+          <button type="button" role="tab" class="dock-tab live-only" data-pane="output" title="Frame rate, quality and the file"><span class="tab-name">Output</span></button>
+          <button type="button" role="tab" class="dock-tab edit-only" data-pane="inspector" title="Inspector"><span class="tab-name">Inspector</span></button>
+          <button type="button" role="tab" class="dock-tab" data-pane="media" title="Media pool"><span class="tab-name">Media</span><span class="dock-count" id="video-files-count"></span></button>
+          <button type="button" role="tab" class="dock-tab edit-only amber" data-pane="history" title="The undo history: click a step to go back to it"><span class="tab-name">History</span><span class="dock-count" id="v-history-count"></span></button>
+        </div>
+        <!-- The profile: a named set of output settings and layers. -->
+        <div class="profile-bar live-only" id="profile-bar"></div>
+        <div class="dock-pane live-only scroll" role="tabpanel" data-pane="source"><div class="source" id="sources"></div></div>
+        <div class="dock-pane live-only layers" role="tabpanel" data-pane="layers" id="layers"></div>
+        <div class="dock-pane live-only scroll" role="tabpanel" data-pane="output"><div class="output" id="video-settings"></div></div>
+        <div class="dock-pane edit-only fields" role="tabpanel" data-pane="inspector"><div class="body scroll" id="editor-fields"></div><div class="actions" id="editor-actions"></div></div>
+        <div class="dock-pane browser" role="tabpanel" data-pane="media">
+          <div class="dock-bar media-bar"><label class="dock-search"><svg class="line" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.3 10.3L14 14"/></svg><input type="search" id="video-search" placeholder="Search media" aria-label="Search media" spellcheck="false"></label><span class="dock-head" id="video-files-title">Media pool</span><div class="tools" id="video-tools"></div></div>
+          <!-- The bins: Recordings, each folder of the project, Imported. -->
+          <div class="vp-bins" id="vp-bins" role="group" aria-label="Bins"></div>
+          <div class="scroll files" id="video-files"></div>
+        </div>
+        <div class="dock-pane edit-only vh-pane" role="tabpanel" data-pane="history" id="v-history"></div>
       </div>
-      <div class="panel purple timeline"><span class="title" id="editor-range">Timeline</span><div class="body"><canvas id="editor-timeline"></canvas><p class="empty" id="timeline-empty">No clip</p></div></div>
-      <div class="panel browser pool"><span class="title" id="video-files-title">Media pool</span><div class="tools" id="video-tools"></div><div class="body scroll files" id="video-files"></div></div>
+      <!-- The timeline of the project: the bar of tools, then the track
+           headers beside the lane of clips. A take that records shows where
+           it will land. -->
+      <div class="panel purple timeline">
+        <span class="title" id="editor-range">Timeline</span>
+        <div class="body">
+          <div class="timeline-bar" id="editor-bar"></div>
+          <div class="vt" id="vt">
+            <div class="vt-heads" id="vt-heads"></div>
+            <div class="vt-lane" id="vt-lane"><canvas id="editor-timeline" aria-hidden="true"></canvas></div>
+          </div>
+          <!-- The whole project in miniature: the box is the part the tracks show; its grips zoom, its body pans. The zoom controls sit beside it. -->
+          <div class="vt-ov" id="vt-ov"></div>
+        </div>
+      </div>
     </section>
 
-    <!-- Screenshot. -->
+    <!-- Screenshot: the captures on top, the preview with the options
+         beside it, and the screenshots at the bottom. -->
     <section class="view" id="screenshot" aria-label="Screenshot">
-      <div class="panel purple"><span class="title">Capture</span><div class="body rows" id="capture-menu"></div></div>
-      <div class="panel"><span class="title">After capture</span><div class="body rows" id="after-menu"></div></div>
-      <div class="panel purple preview">
+      <div class="transport" id="transport-shot"></div>
+      <div class="panel purple preview" id="shot-preview">
         <span class="title" id="preview-title">Preview</span>
-        <div class="body"><canvas id="shot"></canvas><p class="empty" id="shot-empty"></p></div>
-        <div class="actions" id="shot-actions"></div>
-        <div class="history"><span class="title" id="history-title">History</span><div class="rows scroll" id="history"></div></div>
+        <div class="tools" id="preview-tools"></div>
+        <div class="body"><canvas id="shot"></canvas><p class="empty" id="shot-empty"></p><div class="shot-info" id="shot-info"></div><span class="count" id="preview-count"></span></div>
+      </div>
+      <div class="panel purple side dock" id="shot-dock">
+        <div class="dock-tabs" role="tablist" aria-label="Panels">
+          <button type="button" role="tab" class="dock-tab" data-pane="files" title="Screenshots"><span class="tab-name">Shots</span><span class="dock-count" id="shot-files-count"></span></button>
+          <button type="button" role="tab" class="dock-tab" data-pane="capture" title="What to capture, and when"><span class="tab-name">Capture</span></button>
+          <button type="button" role="tab" class="dock-tab" data-pane="after" title="What happens after a capture"><span class="tab-name">After</span></button>
+        </div>
+        <div class="dock-pane browser" role="tabpanel" data-pane="files">
+          <div class="dock-bar"><span class="dock-head" id="shot-files-title">Screenshots</span><div class="tools" id="screenshot-tools"></div></div>
+          <div class="scroll files" id="screenshot-files"></div>
+        </div>
+        <div class="dock-pane scroll" role="tabpanel" data-pane="capture"><div class="rows" id="capture-menu"></div></div>
+        <div class="dock-pane scroll" role="tabpanel" data-pane="after"><div class="rows" id="after-menu"></div></div>
       </div>
     </section>
   </main>

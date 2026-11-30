@@ -235,6 +235,16 @@ pub enum VideoUpdate {
         /// Seconds that are left.
         seconds: u32,
     },
+    /// The shape of the newest block of recorded sound, as the audio
+    /// recorder's `block`, about 47 times each second.
+    Block {
+        /// Lowest and highest left sample from -1 to 1.
+        left: [f32; 2],
+        /// Lowest and highest right sample from -1 to 1.
+        right: [f32; 2],
+        /// Seconds of audio recorded so far.
+        seconds: f64,
+    },
     /// Capture started with these actual values.
     Started {
         /// Encoded width in pixels.
@@ -427,6 +437,28 @@ pub struct Snapshot {
     pub engine_error: Option<String>,
     /// Program version.
     pub version: String,
+    /// Endpoint id of the device the audio recorder takes sound from.
+    /// `None` is the default playback device (loopback).
+    pub audio_device: Option<String>,
+}
+
+/// One audio device the recorder can take sound from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDevice {
+    /// The Windows endpoint id.
+    pub id: String,
+    /// The name that Windows shows.
+    pub name: String,
+    /// `"output"` for loopback of a playback device, `"input"` for a
+    /// microphone or line in.
+    pub kind: &'static str,
+    /// Reports whether the device is the default of its kind.
+    pub is_default: bool,
+    /// Channels of the shared mix format.
+    pub channels: u16,
+    /// Sample rate of the shared mix format.
+    pub sample_rate: u32,
 }
 
 /// Returns the file name of a path for messages.
@@ -686,6 +718,33 @@ mod tests {
         assert_eq!(
             unix_millis(SystemTime::UNIX_EPOCH - std::time::Duration::from_secs(1)),
             0
+        );
+    }
+
+    #[test]
+    fn audio_devices_and_video_levels_use_the_interface_names() {
+        let device = serde_json::to_string(&AudioDevice {
+            id: "{0.0.1.00000000}.{abc}".to_owned(),
+            name: "Microphone".to_owned(),
+            kind: "input",
+            is_default: true,
+            channels: 1,
+            sample_rate: 48_000,
+        })
+        .unwrap();
+        assert_eq!(
+            device,
+            r#"{"id":"{0.0.1.00000000}.{abc}","name":"Microphone","kind":"input","isDefault":true,"channels":1,"sampleRate":48000}"#
+        );
+        let block = serde_json::to_string(&VideoUpdate::Block {
+            left: [-0.5, 0.5],
+            right: [0.0, 0.25],
+            seconds: 1.5,
+        })
+        .unwrap();
+        assert_eq!(
+            block,
+            r#"{"kind":"block","left":[-0.5,0.5],"right":[0.0,0.25],"seconds":1.5}"#
         );
     }
 }
