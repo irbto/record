@@ -7,10 +7,11 @@
 
 | Benchmark | Result |
 |---|---:|
-| `record` to active audio capture | **26.76 ms** median |
-| `record --version` | **12.64 ms** median |
-| `record.exe`, the terminal program | **5.20 MiB** |
-| `record-desktop.exe`, the window with tray and editors | **9.37 MiB** |
+| `record` to active audio capture | **33.83 ms** median |
+| `record --version` | **12.45 ms** median |
+| `record-desktop` to a painted, interactive home screen | **467 ms** median |
+| `record.exe`, the terminal program | **5.99 MiB** |
+| `record-desktop.exe`, the window with tray and editors | **16.47 MiB** |
 
 [![A short tour of record-desktop: 3D transform, scenes, and the audio editor](docs/media/teaser.webp)](docs/media/record-tour.mp4)
 
@@ -58,23 +59,26 @@ The clock starts at the first instruction of `main`. It stops when the MP3 write
 
 | Metric | Median | Minimum | Budget |
 |---|---:|---:|---:|
-| Audio capture ready | 26.76 ms | 22.60 ms | 100 ms |
-| CLI process | 12.64 ms | 11.25 ms | 50 ms |
+| Audio capture ready | 33.83 ms | 32.91 ms | 100 ms |
+| CLI process | 12.45 ms | 12.01 ms | 50 ms |
+| Desktop window shown, first frame painted | 434 ms | 417 ms | — |
+| Desktop home interactive | 467 ms | 447 ms | — |
 
-Release build, 3 warmup runs, 30 measured runs, Windows 11 Pro N build 26200, AMD Ryzen 5 5600X, 2026-08-20. Run it on your computer:
+Release build, 3 warmup runs, 30 measured runs, Windows 11 Pro N build 26300, AMD Ryzen 5 5600X, 2026-12-07. The desktop clock starts at process creation. Run it on your computer:
 
 ```powershell
 .\scripts\benchmark-startup.ps1 -Runs 30 -Enforce
+.\scripts\benchmark-desktop-startup.ps1 -Runs 30
 ```
 
 ### Size
 
 | File | Bytes | Size |
 |---|---:|---:|
-| `record.exe` | 5,453,824 | 5.20 MiB |
-| `record-desktop.exe` | 9,821,696 | 9.37 MiB |
+| `record.exe` | 6,278,144 | 5.99 MiB |
+| `record-desktop.exe` | 17,266,688 | 16.47 MiB |
 
-Release profile, `x86_64-pc-windows-gnu`, 2026-11-16. `record.exe` needs no other file. `record-desktop.exe` uses the WebView2 that Windows 11 includes.
+Release profile, `x86_64-pc-windows-msvc`, 2026-12-07. `record.exe` needs no other file. `record-desktop.exe` uses the WebView2 that Windows 11 includes.
 
 The [benchmark notes](benchmarks/README.md) define each metric.
 

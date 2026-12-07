@@ -54,9 +54,9 @@ record-core = { path = "crates/record-core" }
 tempfile = "3.23.0"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
-strip = "symbols"
+strip = true
 
 [lints]
 workspace = true

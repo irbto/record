@@ -27,6 +27,7 @@ pub mod recording;
 pub mod scenes;
 pub mod screens;
 pub mod split_out;
+pub mod startup;
 pub mod timeline;
 pub mod tray;
 
@@ -143,40 +144,97 @@ fn add_tray(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The WebView2 arguments of the program's own windows. Every window of one
+/// WebView2 profile must start with the same arguments. Next to the Tauri
+/// defaults they turn off the Edge services that the program never uses,
+/// and that WebView2 would otherwise start.
+pub const WINDOW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AutofillServerCommunication,msEdgeShoppingAssistant,msEdgeCollections,msEdgeTranslate,Translate,MediaRouter,OptimizationHints --disable-component-update --disable-domain-reliability --disable-sync --no-default-browser-check --no-first-run";
+
+/// Creates the main window from its configuration, hidden.
+fn create_main_window(app: &App) -> tauri::Result<()> {
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == commands::MAIN_WINDOW)
+        .cloned()
+    else {
+        return Ok(());
+    };
+    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .additional_browser_args(WINDOW_BROWSER_ARGS)
+        .visible(false)
+        .build()?;
+    Ok(())
+}
+
 /// Opens the window and runs until the user quits.
 ///
 /// # Panics
 ///
 /// Panics when the window system cannot start, because nothing can run then.
 pub fn run() {
+    startup::mark("rust_main");
     let arguments: Vec<String> = std::env::args().collect();
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // A traced start is a measurement: it may run beside an installed copy.
+    if !startup::enabled() {
         // This runs in the first copy when a second copy starts.
-        .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
             if has_argument(&arguments, QUIT_ARGUMENT) {
                 commands::request_quit(app);
             } else {
                 commands::show_window(app);
             }
-        }))
+        }));
+    }
+    builder
+        .on_page_load(|webview, payload| {
+            if webview.label() == commands::MAIN_WINDOW {
+                startup::mark(match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => "page_started",
+                    tauri::webview::PageLoadEvent::Finished => "page_finished",
+                });
+            }
+        })
         .setup(move |app| {
+            startup::mark("setup_start");
             // Nothing runs, so there is nothing to quit.
             if has_argument(&arguments, QUIT_ARGUMENT) {
                 app.handle().exit(0);
                 return Ok(());
             }
-            app.manage(AppState::start());
+            // The settings, the capture thread and its hotkeys load while
+            // WebView2 starts. The page cannot call a command before setup
+            // ends, so every state is in place before it is asked for.
+            let states = std::thread::spawn(|| {
+                (
+                    AppState::start(),
+                    timeline::TimelineState::load(),
+                    mixer::MixerState::load(),
+                )
+            });
+            create_main_window(app)?;
+            startup::mark("webview_created");
+            let (state, timeline, mixer) = states
+                .join()
+                .map_err(|_| "the startup thread of the program stopped")?;
+            app.manage(state);
             app.manage(EditState::default());
-            app.manage(timeline::TimelineState::load());
+            app.manage(timeline);
             app.manage(browser_source::BrowserSources::default());
-            app.manage(mixer::MixerState::load());
+            app.manage(mixer);
             app.manage(screens::WindowRoutes::default());
             app.manage(scenes::SceneState::default());
             commands::forward_captures(app.handle());
             add_tray(app)?;
+            // The window shows with its first painted frame, so it never
+            // shows an empty page; a late page still shows it in time.
             if !has_argument(&arguments, HIDDEN_ARGUMENT) {
-                commands::show_window(app.handle());
+                startup::show_on_first_paint(app.handle());
             }
+            startup::mark("setup_done");
             Ok(())
         })
         // A camera source asks for the camera. The program's own window gets
@@ -223,6 +281,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            startup::startup_mark,
             commands::snapshot,
             commands::set_flag,
             commands::set_setting,

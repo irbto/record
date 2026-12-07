@@ -19,6 +19,7 @@
         "theme": "Dark",
         "decorations": false,
         "visible": false,
+        "create": false,
         "backgroundColor": "#0c0c0c"
       }
     ],
