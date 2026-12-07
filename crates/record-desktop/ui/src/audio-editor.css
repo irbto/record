@@ -1,0 +1,867 @@
+/* The audio workspace (#/audio): a toolbar, the tracks with their headers,
+   the overview, the selection bar, the live scopes and the dock, in the
+   look of the program. Separations are gaps, shading and underlines: no
+   line runs down the left edge of anything. */
+
+/* ---- Layout of the screen. */
+/* The panels sit around the tracks in a layout of sections and floating
+   windows (layout/index.ts, layout/layout.css): Files at the left, the
+   Mixer, Effects, History and Spectrum tabbed under the tracks. */
+#audio, #audio.dock-folded { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+#audio .audio-main { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 0; min-height: 0; min-width: 0; }
+#aw { flex: 1 1 auto; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+#audio .dock-tab { padding: 0 8px; }
+
+
+/* The effects popover of the toolbar: the searchable list, small. */
+.aw-fx-pop { position: fixed; z-index: 55; width: 300px; height: min(440px, 70vh); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px; border: 1.5px solid var(--line); border-radius: 7px; background: var(--surface-2); box-shadow: 0 10px 28px rgb(0 0 0 / 0.55); font-size: var(--font-body); }
+.aw-btn.fx { display: inline-flex; align-items: center; gap: 5px; }
+
+/* The name prompt of an Untitled project, under the project title. */
+.aw-ask { position: absolute; top: 4px; left: 110px; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border: 1.5px solid var(--cyan); border-radius: var(--radius-field); background: var(--surface-2); box-shadow: var(--shadow-menu); font-size: var(--font-body); }
+.aw-ask-label { color: var(--muted); white-space: nowrap; }
+.aw-ask-input { width: 240px; height: 26px; padding: 0 7px; border: 1.5px solid var(--line); border-radius: var(--radius-control); background: var(--ground); font-size: var(--font-body); }
+.aw-ask-input:focus { outline: 0; border-color: var(--cyan); }
+
+/* ---- Toolbar. */
+.aw-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.aw-group { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--sunk-5); border: 1.5px solid var(--line); border-radius: 7px; }
+.aw-group[hidden] { display: none; }
+.aw-spacer { flex: 1 1 auto; }
+.aw-sep { width: 1px; align-self: stretch; margin: 4px 3px; background: var(--dim); }
+.aw-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-ic.solid { fill: currentColor; stroke: none; }
+.aw-tp, .aw-icon { display: inline-grid; place-items: center; border-radius: var(--radius-button); color: var(--text); }
+.aw-tp { width: 36px; height: 34px; }
+.aw-tp .aw-ic { width: 17px; height: 17px; }
+.aw-icon { width: 30px; height: 30px; color: var(--text-soft); }
+.aw-icon.small { width: 24px; height: 24px; }
+.aw-icon.small .aw-ic { width: 14px; height: 14px; }
+.aw-tp:enabled:hover, .aw-icon:enabled:hover { background: var(--hover); color: var(--text); }
+.aw-tp:enabled:active, .aw-icon:enabled:active { background: var(--press); }
+.aw-tp:disabled, .aw-icon:disabled { color: var(--disabled); cursor: default; }
+.aw-tp.on, .aw-icon.on { background: rgb(65 214 224 / 0.16); color: var(--cyan); }
+.aw-tp.rec { color: var(--red); }
+.aw-tp.rec:enabled:hover { background: rgb(247 75 103 / 0.16); color: var(--red); }
+.aw-tp.rec.on { color: var(--red); background: rgb(247 75 103 / 0.2); }
+.aw-tp.rec:disabled { color: rgb(247 75 103 / 0.35); }
+.aw-tp[data-id="aw-pause"].on { color: var(--amber); background: rgb(244 183 73 / 0.18); }
+.aw-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.6ch; min-height: 30px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: var(--radius-button); white-space: nowrap; font-size: var(--font-title); }
+.aw-btn:enabled:hover { border-color: var(--text); background: var(--hover); }
+.aw-btn:enabled:active { background: var(--press); }
+.aw-btn:disabled { color: var(--disabled); border-color: var(--dim); cursor: default; }
+.aw-btn.small { min-height: 26px; padding: 0 9px; font-size: var(--font-body); }
+.aw-btn.primary { border-color: var(--cyan); color: var(--cyan); font-weight: 700; }
+.aw-btn.primary:enabled:hover { background: var(--cyan); color: var(--ground); }
+.aw-btn.danger { border-color: var(--red); color: var(--red); }
+.aw-btn.danger:enabled:hover { background: var(--red); color: var(--ground); }
+.aw-btn.clip { min-height: 30px; margin-left: 4px; border-color: var(--amber); color: var(--amber); }
+.aw-btn .aw-ic { width: 14px; height: 14px; }
+.aw-setup { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 190px; padding: 0 8px; border-radius: var(--radius-button); color: var(--text-soft); font-size: var(--font-body); }
+.aw-setup:hover { background: var(--hover); color: var(--text); }
+.aw-setup[data-open="1"] { background: var(--row); color: var(--text); }
+.aw-setup-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-caret { width: 8px; height: 8px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.aw-meter { width: 150px; height: 30px; margin: 0 4px; }
+
+/* ---- The project panel: ruler, tracks, overview. */
+.aw-project { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; padding: 12px 0 0; overflow: visible; }
+.aw.recording .aw-project { border-color: rgb(247 75 103 / 0.55); }
+.aw.recording .aw-project > .title { color: var(--red); }
+.aw-view { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; border-radius: 0 0 5px 5px; }
+.aw-ruler-row, .aw-over-row { display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); gap: 1px; padding-right: var(--aw-gutter, 0px); }
+.aw-ruler-row { height: 26px; background: var(--bar-line); }
+.aw-ruler { cursor: text; }
+.aw-corner { display: flex; align-items: center; padding: 0 10px; background: var(--bar); color: var(--muted); font-size: var(--font-small); text-transform: uppercase; white-space: nowrap; overflow: hidden; }
+.aw-clock { color: var(--text); font-size: var(--font-title); font-weight: 700; text-transform: none; letter-spacing: 0.02em; }
+.aw.recording .aw-clock { color: var(--red); }
+.aw-tracks { position: relative; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line) transparent; background: var(--bar); }
+.aw-over-row { height: 34px; margin-top: 1px; background: var(--bar-line); border-radius: 0 0 5px 5px; overflow: hidden; }
+.aw-over-row[hidden] { display: none; }
+.aw-over { cursor: pointer; }
+.aw-playhead, .aw-rechead { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--amber); pointer-events: none; z-index: 4; will-change: transform; }
+.aw-rechead { width: 2px; background: var(--red); box-shadow: 0 0 8px rgb(247 75 103 / 0.7); }
+
+/* ---- Tracks. */
+.aw-row { position: relative; display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); gap: 1px; background: var(--bar-line); margin-bottom: 1px; min-height: 0; }
+.aw-head { display: flex; flex-direction: column; gap: 6px; padding: 7px 8px 6px 9px; background: var(--surface-1); min-width: 0; overflow: hidden; cursor: default; }
+.aw-row.selected .aw-head { background: #14202e; }
+.aw-row.focus .aw-name { color: var(--cyan); }
+.aw-row.live .aw-head { background: #1d1016; }
+.aw-row.live .aw-name { color: var(--red); }
+.aw-row.label .aw-head { background: #13111b; }
+.aw-head-top { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.aw-num { flex: none; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--radius-control); background: var(--row); color: var(--muted); font-size: var(--font-small); }
+.aw-row.selected .aw-num { background: var(--cyan); color: var(--ground); font-weight: 700; }
+.aw-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: var(--font-title); }
+.aw-row.silent .aw-name { color: var(--muted); text-decoration: line-through; text-decoration-color: rgb(126 139 158 / 0.5); }
+.aw-badge { flex: none; padding: 0 5px; border-radius: var(--radius-chip); font-size: var(--font-micro); line-height: 16px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--raised-2); }
+.aw-row.live .aw-badge { color: var(--ground); background: var(--red); font-weight: 700; }
+.aw-row.label .aw-badge { color: var(--purple); }
+.aw-rename { flex: 1 1 auto; min-width: 0; height: 22px; padding: 0 6px; background: var(--ground); border: 1px solid var(--cyan); border-radius: var(--radius-control); font-size: var(--font-title); outline: 0; }
+.aw-head-controls { display: grid; grid-template-columns: 24px 24px minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; gap: 4px 5px; }
+.aw-head-note { color: var(--muted); font-size: var(--font-small); line-height: 1.3; }
+.aw-row.collapsed .aw-head-controls, .aw-row.collapsed .aw-head-note { display: none; }
+.aw-row.collapsed .aw-head { justify-content: center; padding-top: 4px; padding-bottom: 4px; }
+.aw-toggle { width: 24px; height: 22px; border-radius: var(--radius-control); border: 1px solid var(--line); display: grid; place-items: center; font-size: var(--font-small); font-weight: 700; color: var(--muted); }
+.aw-toggle:hover { color: var(--text); border-color: var(--text); }
+.aw-toggle.mute.on { background: var(--amber); border-color: var(--amber); color: var(--ground); }
+.aw-toggle.solo.on { background: var(--green); border-color: var(--green); color: var(--ground); }
+.aw-slide { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.aw-slide input { width: 100%; height: 14px; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.aw-slide.pan input { accent-color: var(--green); }
+.aw-slide-value { font-size: var(--font-micro); color: var(--muted); text-align: center; line-height: 1.1; }
+.aw-lane { position: relative; min-width: 0; background: var(--ground); cursor: text; }
+.aw[data-tool="envelope"] .aw-lane, .aw-tracks.env-hover .aw-lane { cursor: ns-resize; }
+.aw[data-tool="draw"] .aw-lane { cursor: crosshair; }
+.aw-row.label .aw-lane { cursor: copy; }
+.aw.busy .aw-lane, .aw.busy .aw-ruler { cursor: progress; }
+.aw-grip { position: absolute; left: 0; right: 0; bottom: -4px; height: 7px; cursor: ns-resize; z-index: 3; }
+.aw-grip:hover { background: linear-gradient(transparent 3px, rgb(65 214 224 / 0.6) 3px, rgb(65 214 224 / 0.6) 4px, transparent 4px); }
+.aw-label-input { position: absolute; top: 50%; transform: translateY(-50%); width: 170px; height: 24px; padding: 0 6px; background: #1a1530; border: 1px solid var(--purple); border-radius: var(--radius-control); font-size: var(--font-body); outline: 0; z-index: 2; }
+.aw-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--muted); }
+.aw-empty-box { display: grid; gap: 6px; justify-items: center; max-width: 520px; }
+.aw-empty-box strong { color: var(--text); font-size: 16px; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-empty-box kbd { color: var(--cyan); }
+.aw-empty-box b { color: var(--text); }
+.aw-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.aw-empty-actions .aw-btn.primary { border-color: var(--red); color: var(--red); }
+.aw-empty-actions .aw-btn.primary:hover { background: var(--red); color: var(--ground); }
+.aw-toast { position: absolute; right: 14px; bottom: 46px; max-width: min(520px, 70%); padding: 7px 12px; border-radius: var(--radius-field); background: var(--hover); border: 1px solid var(--line); box-shadow: 0 10px 24px rgb(0 0 0 / 0.5); font-size: var(--font-title); opacity: 0; transform: translateY(6px); transition: opacity 0.15s, transform 0.15s; pointer-events: none; z-index: 6; }
+.aw-toast.show { opacity: 1; transform: none; }
+.aw-toast.bad { border-color: var(--red); color: #ffb3bf; }
+.aw-toast.good { border-color: var(--green); }
+
+/* ---- Selection bar. */
+.aw-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 32px; padding: 0 2px; font-size: var(--font-body); }
+.aw-selbar[hidden] { display: none; }
+.aw-sel-item { display: inline-flex; align-items: center; gap: 7px; }
+.aw-sel-label { color: var(--muted); text-transform: uppercase; font-size: var(--font-small); }
+.aw-sel-value { color: var(--text); }
+.aw-pos { color: var(--amber); font-weight: 700; font-size: var(--font-title); }
+.aw-time { width: 14ch; height: 26px; padding: 0 7px; background: var(--sunk-5); border: 1px solid var(--line); border-radius: var(--radius-control); font-size: var(--font-title); outline: 0; }
+.aw-time:focus { border-color: var(--cyan); }
+.aw-chip { height: 24px; padding: 0 10px; border-radius: var(--radius-sheet); border: 1px solid var(--line); color: var(--muted); font-size: var(--font-body); }
+.aw-chip:hover { color: var(--text); border-color: var(--text); }
+.aw-chip.on { background: var(--cyan); border-color: var(--cyan); color: var(--ground); font-weight: 700; }
+.aw-hint { color: var(--muted); font-size: var(--font-small); white-space: nowrap; }
+@media (max-width: 1300px) { .aw-hint { display: none; } }
+
+/* ---- Dock pages: effects and history. */
+.dock-pane.aw-effects { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 20px 8px 8px 10px; }
+.aw-fx-search { height: 30px; padding: 0 10px; background: var(--sunk-5); border: 1px solid var(--line); border-radius: var(--radius-button); outline: 0; font-size: var(--font-title); }
+.aw-fx-search:focus { border-color: var(--cyan); }
+.aw-fx-list { display: grid; align-content: start; gap: 1px; min-height: 0; padding-right: 2px; }
+.aw-fx-head { margin: 10px 4px 3px; padding-bottom: 3px; color: var(--muted); font-size: var(--font-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-fx-head:first-child { margin-top: 2px; }
+.aw-fx { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--radius-button); }
+.aw-fx:hover { background: var(--hover); }
+.aw-fx-open { display: grid; gap: 1px; padding: 5px 8px; min-width: 0; }
+.aw-fx-name { font-size: var(--font-title); }
+.aw-fx-about { color: var(--muted); font-size: var(--font-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-fx.off .aw-fx-name { color: var(--disabled); }
+.aw-fx-star { width: 28px; height: 28px; display: grid; place-items: center; color: var(--dim); border-radius: var(--radius-control); }
+.aw-fx-star:hover { color: var(--amber); }
+.aw-fx-star.on { color: var(--amber); }
+.aw-fx-star.on .aw-ic { fill: currentColor; }
+.aw-fx-none { padding: 20px; color: var(--muted); text-align: center; }
+.dock-pane.aw-history-pane { padding: 20px 8px 8px 10px; }
+.aw-history { display: grid; align-content: start; gap: 1px; height: 100%; }
+.aw-step { display: grid; grid-template-columns: 3.5ch minmax(0, 1fr); align-items: center; min-height: 28px; padding: 0 8px; border-radius: var(--radius-button); }
+.aw-step:hover { background: var(--hover); }
+.aw-step-n { color: var(--muted); font-size: var(--font-small); }
+.aw-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-step.on { background: rgb(244 183 73 / 0.16); }
+.aw-step.on .aw-step-name { color: var(--amber); font-weight: 700; }
+.aw-step.future { color: var(--disabled); }
+
+/* ---- Dialogs. */
+.aw-modal { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 0.45); }
+.aw-dialog { width: min(560px, 100%); max-height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--ground); border-color: var(--line); box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
+.aw-dialog.wide { width: min(780px, 100%); }
+.aw-dialog.small { width: min(460px, 100%); }
+.aw-dialog-body { overflow: auto; padding: 20px 18px 6px; display: grid; gap: 12px; align-content: start; scrollbar-width: thin; }
+.aw-dialog-foot { display: flex; align-items: center; gap: 8px; padding: 10px 18px 14px; }
+.aw-dialog-text { line-height: 1.5; }
+.aw-dialog-text.muted, .aw-about { color: var(--muted); font-size: var(--font-title); }
+.aw-dialog.working .aw-dialog-body { opacity: 0.55; pointer-events: none; }
+.aw-presets { display: flex; align-items: center; gap: 6px; }
+.aw-presets .aw-select { flex: 1 1 auto; }
+.aw-select { height: 28px; padding: 0 8px; background: var(--sunk-5); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-button); font: inherit; font-size: var(--font-title); outline: 0; }
+.aw-select.small { height: 24px; font-size: var(--font-body); }
+.aw-select:focus { border-color: var(--cyan); }
+.aw-params { display: grid; gap: 9px; }
+.aw-param { display: grid; align-items: center; gap: 10px; }
+.aw-param.kind-number { grid-template-columns: 15ch minmax(0, 1fr) 10ch 5ch; }
+.aw-param.kind-choice, .aw-param.kind-text, .aw-param.kind-boolean { grid-template-columns: 15ch minmax(0, 1fr); }
+.aw-param.kind-boolean { justify-items: start; }
+.aw-param.kind-text:has(textarea) { align-items: start; }
+.aw-param.kind-curve { grid-template-columns: 1fr; gap: 6px; }
+.aw-param-label { color: var(--text-soft); font-size: var(--font-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-slider { width: 100%; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.aw-field, .aw-text { height: 28px; width: 100%; padding: 0 7px; background: var(--sunk-5); border: 1px solid var(--line); border-radius: var(--radius-button); outline: 0; font-size: var(--font-title); }
+.aw-text.small { height: 26px; flex: 1 1 auto; width: auto; }
+textarea.aw-text { height: auto; padding: 6px 7px; resize: vertical; line-height: 1.35; font: inherit; font-size: var(--font-title); color: var(--text); }
+.aw-field:focus, .aw-text:focus { border-color: var(--cyan); }
+.aw-unit { color: var(--muted); font-size: var(--font-body); }
+.aw-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-field); justify-self: start; flex-wrap: wrap; }
+.aw-seg-item { height: 24px; padding: 0 10px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--font-body); }
+.aw-seg-item:hover { background: var(--hover); color: var(--text); }
+.aw-seg-item.on { background: rgb(65 214 224 / 0.16); color: var(--cyan); }
+.aw-switch { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--dim); transition: background 0.12s; }
+.aw-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: var(--radius-round); background: var(--muted); transition: transform 0.12s, background 0.12s; }
+.aw-switch.on { background: rgb(65 214 224 / 0.35); }
+.aw-switch.on::after { transform: translateX(16px); background: var(--cyan); }
+.aw-band { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; padding: 8px 10px; border-radius: var(--radius-field); background: var(--sunk-5); }
+.aw-band .aw-param.kind-number { grid-template-columns: 9ch minmax(0, 1fr) 8ch 3ch; }
+.aw-band .aw-param.kind-choice, .aw-band .aw-param.kind-boolean { grid-template-columns: 9ch minmax(0, 1fr); }
+.aw-curve-head { display: flex; align-items: center; gap: 10px; }
+.aw-curve-readout { flex: 1 1 auto; color: var(--muted); font-size: var(--font-body); }
+.aw-curve { height: 230px; border-radius: var(--radius-field); cursor: crosshair; touch-action: none; }
+.aw-response { height: 120px; border-radius: var(--radius-field); }
+.aw-geq { display: flex; justify-content: space-between; gap: 4px; padding: 10px 6px 6px; border-radius: var(--radius-field); background: #0a0c10; }
+.aw-geq-band { display: grid; justify-items: center; gap: 4px; flex: 1 1 0; }
+.aw-geq-slider { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 150px; margin: 0; accent-color: var(--cyan); cursor: ns-resize; }
+.aw-geq-value { font-size: var(--font-small); color: var(--text); }
+.aw-geq-label { font-size: var(--font-small); color: var(--muted); }
+.aw-where { color: var(--muted); font-size: var(--font-body); }
+.aw-problem { color: #ffb3bf; font-size: var(--font-title); }
+.aw-progress { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: var(--font-body); }
+.aw-progress i { width: 90px; height: 4px; border-radius: var(--radius-hair); background: linear-gradient(90deg, transparent, var(--cyan), transparent) 0 0 / 45px 100% no-repeat, var(--dim); animation: aw-slide 1s linear infinite; }
+@keyframes aw-slide { from { background-position: -45px 0, 0 0; } to { background-position: 90px 0, 0 0; } }
+.aw-progress-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-results { display: grid; gap: 10px; }
+.aw-results:empty { display: none; }
+.aw-lines { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: var(--font-title); }
+.aw-lines dt { color: var(--muted); }
+.aw-lines dd { margin: 0; color: var(--text); }
+.aw-plot { position: relative; }
+.aw-plot canvas { height: 220px; border-radius: var(--radius-field); }
+.aw-plot-readout { position: absolute; top: 6px; right: 10px; color: var(--purple); font-size: var(--font-body); }
+
+/* ---- Popovers: the track menu and the audio setup. */
+.aw-pop { position: fixed; z-index: 60; background: #0f1217; border: 1px solid var(--line); border-radius: var(--radius-field); box-shadow: 0 14px 32px rgb(0 0 0 / 0.65); }
+.aw-menu { display: grid; padding: 4px; min-width: 250px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.aw-menu hr { border: 0; height: 6px; margin: 0; }
+.aw-setup-pop { width: 340px; padding: 10px; display: grid; gap: 8px; }
+.aw-setup-head { display: flex; align-items: center; justify-content: space-between; }
+.aw-setup-head strong { text-transform: uppercase; font-size: var(--font-body); letter-spacing: 0.04em; }
+.aw-devices { display: grid; gap: 2px; max-height: 300px; overflow-y: auto; }
+.aw-dev-head { margin-top: 6px; color: var(--cyan); font-size: var(--font-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-dev-hint { color: var(--muted); font-size: var(--font-small); margin-bottom: 2px; }
+.aw-dev-none { color: var(--muted); font-size: var(--font-body); padding: 6px 4px; }
+.aw-dev { display: grid; grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 6px 8px; border-radius: var(--radius-button); }
+.aw-dev:hover { background: var(--hover); }
+.aw-dev.on { background: var(--row); }
+.aw-dev-dot { grid-row: 1 / 3; width: 12px; height: 12px; border-radius: var(--radius-round); border: 1.5px solid var(--muted); }
+.aw-dev.on .aw-dev-dot { border-color: var(--cyan); background: radial-gradient(var(--cyan) 0 3px, transparent 3.5px); }
+.aw-dev-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-title); }
+.aw-dev-meta { color: var(--muted); font-size: var(--font-small); }
+.aw-setup-facts { display: grid; gap: 3px; margin-top: 6px; padding: 8px; border-radius: var(--radius-control); background: rgb(255 255 255 / 0.03); font-size: var(--font-body); }
+.aw-fact { display: flex; justify-content: space-between; }
+.aw-fact span { color: var(--muted); }
+
+/* ---- Fitting the toolbar and the dock tabs at common widths. */
+.aw-icon { width: 28px; height: 30px; }
+.aw-meter { width: 104px; }
+.aw-setup { max-width: 150px; }
+@media (max-width: 1360px) { .aw-setup-name { display: none; } }
+/* A lane's canvas fills it exactly and never sizes it. */
+.aw-lane { overflow: hidden; }
+.aw-lane > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aw-ruler-row canvas, .aw-over-row canvas { min-width: 0; }
+.aw-bar { gap: 6px; }
+.aw-meter { width: 92px; }
+.aw-setup { max-width: 124px; }
+.aw-curve-head .aw-param-label, .aw-curve-head .aw-select { flex: none; }
+.menubar.wide .items { min-width: 330px; }
+.aw-tp { width: 34px; }
+.aw-group[data-group="edit"] .aw-sep { margin: 4px 1px; }
+.aw-meter { width: 84px; }
+
+/* ---- The banner of a clip from the video timeline: a raised surface, no outline. */
+#aw.clip-mode { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.aw-clipbar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px 8px 12px; border-radius: var(--radius-card); background: var(--surface-13); box-shadow: 0 6px 18px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.05); }
+.aw-clipbar.busy { opacity: 0.7; pointer-events: none; cursor: progress; }
+.aw-clipbar-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-field); background: rgb(72 214 147 / 0.14); color: var(--green); }
+.aw-clipbar-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.aw-clipbar-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.aw-clipbar-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-title); }
+.aw-clipbar-title b { color: var(--green); }
+.aw-clipbar-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--font-small); }
+.aw-clipbar .aw-btn { flex: none; background: var(--sunk-5); border-color: transparent; }
+.aw-clipbar .aw-btn:enabled:hover { border-color: transparent; background: var(--press); }
+.aw-clipbar .aw-btn.primary { background: var(--green); color: var(--ground); }
+.aw-clipbar .aw-btn.primary:enabled:hover { background: #6be3ab; color: var(--ground); }
+
+/* ---- Track header controls: Mute and Solo on one line, then gain and pan
+   each with its name, its slider and its readout. Raised surfaces, no outlines. */
+.aw-head-controls { display: grid; grid-template-columns: 3.4ch minmax(0, 1fr) 7.4ch; align-items: center; gap: 3px 6px; }
+.aw-ms { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 2px; }
+.aw-toggle { width: auto; height: 22px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 6px; border: 0; border-radius: var(--radius-control); background: var(--raised-4); box-shadow: 0 1px 0 rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.04); color: #aeb8c7; font-size: var(--font-small); font-weight: 700; letter-spacing: 0.02em; }
+.aw-toggle svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-toggle span { pointer-events: none; }
+.aw-toggle:hover { background: #222b39; color: var(--text); border-color: transparent; }
+.aw-toggle:active { background: var(--press); }
+.aw-toggle.mute.on { background: var(--red); color: var(--ground); border-color: transparent; }
+.aw-toggle.solo.on { background: var(--amber); color: var(--ground); border-color: transparent; }
+.aw-slide-name { color: var(--muted); font-size: var(--font-tiny); text-transform: uppercase; letter-spacing: 0.03em; }
+input.aw-slide { width: 100%; height: 14px; margin: 0; accent-color: var(--cyan); cursor: pointer; display: block; }
+input.aw-slide.pan { accent-color: var(--green); }
+.aw-slide-value { justify-self: stretch; height: 18px; padding: 0 4px; border-radius: var(--radius-chip); background: var(--surface-10); color: #c5cdd9; font-size: var(--font-tiny); text-align: right; white-space: nowrap; overflow: hidden; cursor: default; }
+.aw-slide-value:hover { background: #1f2734; color: var(--text); }
+
+/* The ruler and the overview canvases fill rows of a fixed height: the row is
+   sized, never the canvas (an auto row let the canvas grow on every draw,
+   which pushed the overview's drawing out of its strip). */
+.aw-ruler-row, .aw-over-row { grid-template-rows: minmax(0, 1fr); }
+.aw-ruler-row > canvas, .aw-over-row > canvas { height: 100%; min-height: 0; }
+.aw-over-row { flex: none; position: relative; z-index: 2; }
+
+/* ---- The live effect chain (bottom panel "Effects") and its automation lanes.
+   Raised surfaces and soft shadows; no outlines, no accent lines; hover
+   brightens with an ease. */
+#audio .dock-pane.aw-chain-pane { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 18px 10px 8px; min-height: 0; }
+.aw-chain-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-chain-head .aw-select { max-width: 260px; }
+.aw-chain-add { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 9px; border-radius: var(--radius-field); background: #1b2433; box-shadow: 0 1px 0 rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 255 255 / 0.05); color: var(--cyan); font-size: var(--font-body); font-weight: 700; transition: background-color var(--ease-fast), color var(--ease-fast); }
+.aw-chain-add svg, .aw-fx-title svg, .aw-fx-grip svg, .aw-key svg, .aw-auto-fold svg, .aw-auto-close svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-chain-add:enabled:hover { background: #22304a; color: #7fe7ee; }
+.aw-chain-add:disabled { color: var(--disabled); cursor: default; }
+.aw-chip { transition: background-color var(--ease-fast), color var(--ease-fast); }
+.aw-chip.write.on { background: var(--red); border-color: var(--red); color: var(--ground); }
+.aw-chain-list { display: grid; align-content: start; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 2px 2px 6px; }
+.aw-chain-empty { display: grid; gap: 4px; justify-items: start; padding: 14px 4px; color: var(--muted); font-size: var(--font-body); }
+.aw-chain-empty strong { color: var(--text); font-size: var(--font-title); }
+.aw-chain-note { color: var(--muted); font-size: var(--font-body); }
+.aw-fx-card { border-radius: 7px; background: var(--surface-7); box-shadow: var(--shadow-lift); transition: background-color var(--ease), opacity var(--ease); }
+.aw-fx-card:hover { background: #18202c; }
+.aw-fx-card.off { opacity: 0.6; }
+.aw-fx-card.dragging { opacity: 0.4; }
+.aw-fx-card.drop { background: #1d2a3b; }
+.aw-fx-row { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 3px 6px; min-width: 0; }
+.aw-fx-grip { display: grid; place-items: center; width: 16px; height: 26px; color: var(--muted); cursor: grab; border-radius: var(--radius-control); transition: color var(--ease-fast), background-color var(--ease-fast); }
+.aw-fx-grip:hover { color: var(--text); background: rgb(255 255 255 / 0.05); }
+.aw-switch.small { width: 28px; height: 16px; flex: none; }
+.aw-switch.small::after { top: 2px; left: 2px; width: 12px; height: 12px; }
+.aw-switch.small.on::after { transform: translateX(12px); }
+.aw-fx-title { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; border-radius: var(--radius-button); font-size: var(--font-title); font-weight: 700; transition: background-color var(--ease-fast); }
+.aw-fx-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-fx-title svg { transition: transform var(--ease-mid); color: var(--muted); }
+.aw-fx-card.open .aw-fx-title svg { transform: rotate(90deg); }
+.aw-fx-title:hover { background: rgb(255 255 255 / 0.05); }
+.aw-fx-badges { display: inline-flex; gap: 4px; flex: none; }
+.aw-fx-badge { padding: 0 6px; border-radius: var(--radius-panel); background: rgb(244 183 73 / 0.16); color: var(--amber); font-size: var(--font-tiny); line-height: 18px; }
+.aw-fx-badge.muted { background: rgb(126 139 158 / 0.16); color: var(--muted); }
+.aw-fx-row .aw-fx-mix { flex: 0 1 230px; min-width: 150px; display: grid; grid-template-columns: 4ch minmax(0, 1fr) 6.5ch 2.5ch; gap: 6px; }
+.aw-fx-row .aw-fx-mix .aw-param-label { font-size: var(--font-small); color: var(--muted); }
+.aw-fx-row .aw-fx-mix .aw-field { height: 24px; font-size: var(--font-body); }
+.aw-fx-row .aw-fx-mix .aw-unit { font-size: var(--font-small); }
+.aw-fx-params { display: grid; gap: 6px; padding: 4px 12px 10px 30px; }
+.aw-fx-params .aw-param.kind-number { grid-template-columns: 14ch minmax(0, 1fr) 9ch 4ch 22px; }
+.aw-fx-params .aw-param.kind-choice, .aw-fx-params .aw-param.kind-boolean, .aw-fx-params .aw-param.kind-text { grid-template-columns: 14ch minmax(0, 1fr); }
+.aw-fx-params .aw-curve { height: 160px; }
+.aw-key { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: var(--radius-button); color: #5d6878; transition: color var(--ease-fast), background-color var(--ease-fast); }
+.aw-key:hover { color: var(--text); background: rgb(255 255 255 / 0.07); }
+.aw-key.on { color: var(--amber); }
+.aw-key.on svg { fill: currentColor; }
+.aw-key.open { background: rgb(244 183 73 / 0.16); color: var(--amber); }
+
+/* The fx button of a track header. */
+.aw-fxbtn { flex: none; height: 18px; padding: 0 6px; border-radius: var(--radius-control); background: var(--raised-4); box-shadow: 0 1px 0 rgb(0 0 0 / 0.45); color: var(--muted); font-size: var(--font-tiny); font-weight: 700; font-style: italic; transition: background-color var(--ease-fast), color var(--ease-fast); }
+.aw-fxbtn b { font-style: normal; color: inherit; }
+.aw-fxbtn:hover { background: #243042; color: var(--text); }
+.aw-fxbtn.on { background: rgb(65 214 224 / 0.18); color: var(--cyan); }
+
+/* Automation lanes: a row under the track, its header in the column of the track headers. */
+.aw-row.aw-auto { background: var(--bar-line); }
+.aw-auto-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px 0 14px; background: #121720; font-size: var(--font-small); }
+.aw-auto-fold, .aw-auto-close { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: var(--radius-control); color: var(--muted); transition: color var(--ease-fast), background-color var(--ease-fast); }
+.aw-auto-fold:hover, .aw-auto-close:hover { color: var(--text); background: rgb(255 255 255 / 0.07); }
+.aw-auto-fold svg { transform: rotate(90deg); transition: transform var(--ease-mid); }
+.aw-row.aw-auto.folded .aw-auto-fold svg { transform: none; }
+.aw-auto-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); }
+.aw-auto-name b { color: var(--amber); font-weight: 700; }
+.aw-auto-value { flex: none; padding: 0 5px; border-radius: var(--radius-chip); background: var(--raised-4); color: var(--text); font-size: var(--font-tiny); line-height: 17px; }
+.aw-auto-lane { background: #0d1016; }
+.aw-auto-lane canvas { cursor: copy; outline: none; }
+.aw-row.aw-auto.folded .aw-auto-lane canvas { cursor: default; }
+
+/* The engine could not keep up. */
+.aw-cpu { flex: none; padding: 0 7px; border-radius: var(--radius-panel); background: var(--red); color: var(--ground); font-size: var(--font-tiny); font-weight: 700; line-height: 18px; animation: aw-cpu-pulse 1.2s ease-in-out infinite; }
+@keyframes aw-cpu-pulse { 50% { opacity: 0.55; } }
+.aw-menu .item.head { min-height: 22px; padding-top: 4px; color: var(--cyan); font-size: var(--font-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: default; }
+.aw-menu .item.head:hover, .aw-menu .item.head:focus { background: none; }
+.aw-menu { max-height: min(520px, calc(100vh - 16px)); }
+
+/* ---- No lines: every outlined box and divider of the workspace becomes a
+   tinted, raised surface; focus and selection brighten the tint. Hover eases. */
+.aw-group, .aw-btn, .aw-toggle, .aw-chip, .aw-time, .aw-fx-search, .aw-select, .aw-field, .aw-text, .aw-seg, .aw-pop, .aw-toast, .aw-fx-pop, .aw-ask, .aw-ask-input, .aw-rename, .aw-label-input { border: 0 !important; }
+.aw-group { background: var(--surface-7); box-shadow: 0 1px 2px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.04); }
+.aw-sep { width: 6px; margin: 0; background: none; }
+.aw-btn { background: var(--raised-4); box-shadow: 0 1px 2px rgb(0 0 0 / 0.45); transition: background-color var(--ease), color var(--ease); }
+.aw-btn:enabled:hover { background: #242e3e; }
+.aw-btn:disabled { background: #141920; }
+.aw-btn.primary { background: rgb(65 214 224 / 0.16); }
+.aw-btn.primary:enabled:hover { background: var(--cyan); color: var(--ground); }
+.aw-btn.danger { background: rgb(247 75 103 / 0.16); }
+.aw-btn.clip { background: rgb(244 183 73 / 0.16); }
+.aw-empty-actions .aw-btn.primary { background: rgb(247 75 103 / 0.16); }
+.aw-chip { background: var(--raised-4); transition: background-color var(--ease), color var(--ease); }
+.aw-chip:hover { background: #242e3e; }
+.aw-time, .aw-fx-search, .aw-select, .aw-field, .aw-text, .aw-ask-input { background: var(--surface-10); box-shadow: var(--shadow-inset-soft); transition: background-color var(--ease); }
+.aw-time:hover, .aw-fx-search:hover, .aw-select:hover, .aw-field:hover, .aw-text:hover { background: #1b2230; }
+.aw-time:focus, .aw-fx-search:focus, .aw-select:focus, .aw-field:focus, .aw-text:focus, .aw-ask-input:focus { background: var(--raised-7); }
+.aw-rename { background: var(--raised-7); }
+.aw-label-input { background: #2a2145; }
+.aw-seg { background: var(--surface-7); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.4); }
+.aw-seg-item { transition: background-color var(--ease), color var(--ease); }
+.aw-seg-item.on { background: rgb(65 214 224 / 0.2); color: var(--text); box-shadow: none; }
+.aw-pop, .aw-fx-pop { background: var(--surface-5); }
+.aw-ask { background: var(--surface-13); }
+.aw-toast.bad { background: #2a1219; }
+.aw-toast.good { background: #10241b; }
+.aw-dev-dot { border: 0; background: var(--dim); }
+.aw-dev.on .aw-dev-dot { background: radial-gradient(var(--cyan) 0 3px, #1d3a40 3.5px); }
+.aw-menu hr { border: 0; height: 6px; margin: 0; }
+.aw-fx-head { border: 0; padding: 3px 6px; border-radius: var(--radius-control); background: #151b25; }
+/* The project: a raised surface, its name on a tinted tab; red tint while recording. */
+.aw-project.panel { border-color: transparent; background: #0f131a; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
+.aw-project.panel > .title { background: #1a2230; border-radius: var(--radius-button); padding: 1px 8px; }
+.aw.recording .aw-project.panel { border-color: transparent; background: #170f13; }
+
+/* ---- The overview: zoom controls at its left end, the visible window as a
+   box with two grips that size it. */
+.aw-over-row { height: 38px; }
+.aw-over-corner { gap: 6px; padding: 0 6px; justify-content: flex-start; }
+.aw-over-corner .aw-group { box-shadow: none; background: var(--surface-10); padding: 1px; gap: 1px; }
+.aw-over-corner .aw-icon { width: 26px; height: 26px; }
+.aw-over-corner .aw-icon .aw-ic { width: 14px; height: 14px; }
+.aw-over-area { position: relative; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
+.aw-over-area > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.aw-over-win { position: absolute; top: 2px; bottom: 2px; left: 0; border-radius: var(--radius-button); background: rgb(226 232 240 / 0.13); box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.22); cursor: grab; transition: background-color var(--ease-mid); }
+.aw-over-win:hover { background: rgb(226 232 240 / 0.19); }
+.aw-over-area.panning, .aw-over-area.panning .aw-over-win { cursor: grabbing; }
+.aw-over-area.sizing, .aw-over-area.sizing .aw-over-win { cursor: ew-resize; }
+.aw-over-grip { position: absolute; top: 50%; width: 10px; height: 24px; margin-top: -12px; border-radius: var(--radius-control); background: rgb(226 232 240 / 0.55); box-shadow: var(--shadow-low); cursor: ew-resize; transition: background-color var(--ease-mid), transform var(--ease-mid); }
+.aw-over-grip.left { left: 2px; }
+.aw-over-grip.right { right: 2px; }
+.aw-over-grip:hover, .aw-over-area.sizing .aw-over-grip { background: var(--cyan); transform: scaleY(1.12); }
+/* The window box keeps a minimum width that holds both grips. */
+.aw-over-win { min-width: 30px; }
+
+/* ---- Effects: the far right of the toolbar, lit only when there is audio selected. */
+.aw-btn.fx.off { color: var(--disabled); background: #141920; cursor: default; }
+.aw-btn.fx.off:hover { background: #171d25; }
+/* No dead row above the workspace while nothing records. */
+#audio:has(> #transport-audio[hidden]) { row-gap: 0; }
+
+/* ---- Tracks told apart: every other header a little lighter; the selected keeps its look. */
+.aw-row.alt:not(.selected) .aw-head { background: #141a23; }
+
+/* ---- + Add track under the last track, and the + in the header corner. */
+.aw-addrow { display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); padding: 6px 0 10px; }
+.aw-addrow[hidden] { display: none; }
+.aw-addtrack { justify-self: stretch; margin: 0 8px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border-radius: var(--radius-field); background: var(--surface-7); box-shadow: var(--shadow-hair-soft); color: var(--muted); font-size: var(--font-body); font-weight: 700; transition: background-color var(--ease-mid), color var(--ease-mid); }
+.aw-addtrack:hover { background: #1d2635; color: var(--cyan); }
+.aw-addtrack .aw-ic { width: 13px; height: 13px; }
+.aw-corner.aw-clock { justify-content: space-between; gap: 6px; padding-right: 4px; }
+.aw-clock-text { overflow: hidden; text-overflow: ellipsis; }
+.aw-add-corner { flex: none; width: 22px; height: 20px; display: grid; place-items: center; border-radius: var(--radius-button); background: var(--raised-4); color: var(--muted); transition: background-color var(--ease-mid), color var(--ease-mid); }
+.aw-add-corner:hover { background: #243042; color: var(--cyan); }
+.aw-add-corner .aw-ic { width: 12px; height: 12px; }
+
+/* ---- History: a folder per track, with its count; the current step tinted. */
+.aw-hfolder { display: grid; gap: 1px; border-radius: var(--radius-field); background: #121720; padding: 2px; }
+.aw-hfolder.here { background: rgb(244 183 73 / 0.12); }
+.aw-hfolder-head { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 26px; padding: 0 8px; border-radius: var(--radius-button); color: var(--text-soft); font-size: var(--font-body); font-weight: 700; transition: background-color var(--ease-mid); }
+.aw-hfolder-head:hover { background: rgb(255 255 255 / 0.05); }
+.aw-hfolder-head .aw-ic { width: 14px; height: 14px; color: var(--muted); }
+.aw-hfolder-head.open .aw-ic { color: var(--amber); }
+.aw-hfolder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-hfolder-count { padding: 0 6px; border-radius: var(--radius-card); background: #1d2532; color: var(--muted); font-size: var(--font-tiny); line-height: 16px; }
+.aw-hfolder-body { display: grid; gap: 1px; padding-left: 14px; }
+.aw-hfolder-body[hidden] { display: none; }
+.aw-step { transition: background-color var(--ease-mid); }
+.aw-step.on { box-shadow: none; background: rgb(244 183 73 / 0.16); }
+
+
+/* ---- Controls: every control on one full-screen page under the title bar. */
+.aw-controls { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgb(10 12 16 / 0.97); backdrop-filter: blur(6px); }
+.aw-controls-head { display: flex; align-items: center; gap: 14px; padding: 16px 24px 12px; }
+.aw-controls-title { font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); }
+.aw-controls-search { flex: 0 1 520px; height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--surface-10); box-shadow: var(--shadow-inset-soft); color: var(--text); font: inherit; font-size: var(--font-base); outline: 0; transition: background-color var(--ease-mid); }
+.aw-controls-search:focus { background: var(--raised-7); }
+.aw-controls-hint { flex: 1 1 auto; color: var(--muted); font-size: var(--font-body); }
+.aw-controls-body { overflow-y: auto; padding: 4px 24px 24px; display: grid; align-content: start; gap: 18px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.aw-controls-section { display: grid; gap: 8px; }
+.aw-controls-section-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--font-title); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text); }
+.aw-controls-section-title .aw-ic { width: 15px; height: 15px; color: var(--cyan); }
+.aw-controls-group { margin: 4px 0 0; font-size: var(--font-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.aw-controls-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.aw-tile { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 54px; padding: 8px 12px; border-radius: var(--radius-card); background: var(--surface-7); box-shadow: var(--shadow-lift); text-align: left; transition: background-color var(--ease-mid), transform var(--ease-mid); }
+.aw-tile > .aw-ic { width: 20px; height: 20px; justify-self: center; color: var(--cyan); }
+.aw-tile:hover { background: #1c2533; }
+.aw-tile:active { transform: translateY(1px); }
+.aw-tile.off { opacity: 0.45; cursor: default; }
+.aw-tile.off:hover { background: var(--surface-7); }
+.aw-tile-text { display: grid; gap: 2px; min-width: 0; }
+.aw-tile-name { font-size: var(--font-title); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-tile-about { font-size: var(--font-small); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-controls-none { color: var(--muted); padding: 30px; text-align: center; }
+
+/* ---- File actions at the right of the toolbar: Dot Glow buttons with a soft
+   drop shadow; a timeline clip's name beside them. */
+.aw-fileslot { display: inline-flex; align-items: center; gap: 6px; }
+.aw-fileslot.busy { opacity: 0.6; pointer-events: none; cursor: progress; }
+.aw-slot-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--green); font-size: var(--font-body); font-weight: 700; padding: 0 4px; }
+.aw-filebtn { --dither-tone: var(--muted); --dither-base: var(--surface-11); height: 30px; padding: 0 13px; border-radius: var(--radius-field); border: 1px solid color-mix(in srgb, var(--dither-tone) 35%, transparent); background-color: var(--dither-base); color: var(--text); font-size: var(--font-strong); font-weight: 700; white-space: nowrap; box-shadow: var(--shadow-button); transition: filter var(--ease-mid), transform var(--ease-mid), box-shadow var(--ease-mid); }
+.aw-filebtn:enabled:hover { filter: brightness(1.18); box-shadow: var(--shadow-button-hover); }
+.aw-filebtn:enabled:active { transform: translateY(1px); box-shadow: var(--shadow-low); }
+.aw-filebtn:disabled { filter: saturate(0.2) brightness(0.8); color: var(--disabled); cursor: default; box-shadow: none; }
+.aw-filebtn.add { --dither-tone: var(--cyan); color: #bff6fa; }
+.aw-filebtn.replace { --dither-tone: var(--green); color: #c9f7df; }
+.aw-filebtn.neutral { --dither-tone: var(--muted); }
+
+/* ---- The Processed and Write toggles: Dot Glow while on (cyan, record red), plain while off. */
+.aw-fxtoggle { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px 0 9px; border-radius: var(--radius-field); background-color: var(--raised-4); color: var(--muted); font-size: var(--font-body); font-weight: 700; box-shadow: var(--shadow-hair-soft); transition: filter var(--ease-mid), color var(--ease-mid), background-color var(--ease-mid); }
+.aw-fxtoggle svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-fxtoggle:hover { background-color: #222b39; color: var(--text); }
+.aw-fxtoggle.on { --dither-base: #151b25; border: 1px solid color-mix(in srgb, var(--dither-tone) 40%, transparent); }
+.aw-fxtoggle.on:hover { filter: brightness(1.15); }
+.aw-fxtoggle.processed.on { --dither-tone: var(--cyan); color: #bff6fa; }
+.aw-fxtoggle.write.on { --dither-tone: var(--red); color: #ffc2cd; }
+
+/* ---- The dot of unsaved changes, by the file actions; the name of what is open lives in the window title. */
+.aw-dirty-dot { width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--amber); box-shadow: 0 0 0 3px rgb(244 183 73 / 0.18); flex: none; }
+.aw-dirty-dot[hidden] { display: none; }
+.aw-project.panel { padding-top: 4px; }
+
+/* ---- Deleting a History step: an × at the right of the row on hover (a red glow
+   on its own hover); the steps a confirmation would delete, tinted red while it asks. */
+.aw-steprow { position: relative; display: grid; border-radius: var(--radius-button); transition: background-color var(--ease-mid), box-shadow var(--ease-mid); }
+.aw-steprow .aw-step { padding-right: 30px; }
+.aw-step-drop { position: absolute; top: 50%; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; transform: translateY(-50%); border-radius: var(--radius-control); color: var(--muted); font-size: var(--font-base); line-height: 1; opacity: 0; transition: opacity var(--ease-mid), color var(--ease-mid), background-color var(--ease-mid), box-shadow var(--ease-mid); }
+.aw-steprow:hover .aw-step-drop, .aw-steprow:focus-within .aw-step-drop { opacity: 1; }
+.aw-step-drop:hover { color: var(--red); background-color: color-mix(in srgb, var(--red) 16%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--red) 45%, transparent); }
+.aw-step-drop[aria-disabled="true"] { color: var(--disabled); cursor: not-allowed; }
+.aw-step-drop[aria-disabled="true"]:hover { color: var(--disabled); background-color: transparent; box-shadow: none; }
+.aw-steprow.doomed { --dither-tone: var(--red); --dither-base: color-mix(in srgb, var(--red) 10%, var(--surface-6)); background-color: color-mix(in srgb, var(--red) 14%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 35%, transparent) inset; }
+.aw-steprow.doomed .aw-step-name { color: #ffc2cd; }
+.aw-steprow.doomed .aw-step-n { color: var(--red); }
+.aw-hfolder.doomed { box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 28%, transparent) inset; }
+
+/* The confirmation: the steps that go, in a sunk list; the checkbox for the recorded takes. */
+.aw-confirm-list { display: grid; gap: 2px; margin: 0; padding: 6px; list-style: none; max-height: 200px; overflow-y: auto; border-radius: var(--radius-field); background: color-mix(in srgb, var(--red) 6%, var(--sunk-3)); box-shadow: var(--shadow-inset-soft); scrollbar-width: thin; }
+.aw-confirm-item { padding: 3px 8px; border-radius: var(--radius-control); color: var(--text-soft); font-size: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background-color var(--ease-mid); }
+.aw-confirm-item:hover { background-color: color-mix(in srgb, var(--red) 10%, transparent); }
+.aw-confirm-check { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-field); color: var(--text-soft); font-size: var(--font-body); cursor: pointer; transition: background-color var(--ease-mid), color var(--ease-mid); }
+.aw-confirm-check:hover { background-color: var(--hover); color: var(--text); }
+.aw-confirm-check input { accent-color: var(--red); cursor: pointer; }
+
+/* ---- The Effects page as a small menu: every track, one chain, one effect. Narrow, compact rows, no lines. */
+#audio .dock-pane.aw-chain-pane { gap: 10px; padding-top: 12px; }
+.aw-fxnav-head, .aw-fxnav-list { width: 100%; max-width: 560px; justify-self: start; }
+.aw-fxnav-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.aw-fxnav-back { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-field); background-color: var(--raised-4); color: var(--text-soft); box-shadow: var(--shadow-hair-soft); transition: background-color var(--ease), color var(--ease), filter var(--ease); }
+.aw-fxnav-back svg, .aw-crumb-sep svg, .aw-nav-caret svg, .aw-nav-add svg, .aw-nav-remove svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.aw-fxnav-back:enabled:hover { background-color: var(--raised-9); color: var(--text); }
+.aw-fxnav-back:disabled { color: var(--disabled); box-shadow: none; background-color: transparent; cursor: default; }
+.aw-crumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 1px; overflow: hidden; }
+.aw-crumb { flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 7px; border-radius: var(--radius-button); color: var(--muted); font-size: var(--font-body); font-weight: 600; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; transition: background-color var(--ease), color var(--ease); }
+button.aw-crumb:hover { background-color: var(--hover); color: var(--text); }
+.aw-crumb.here { color: var(--text); font-weight: 700; }
+.aw-crumb-sep { flex: none; display: grid; place-items: center; color: var(--dim); }
+.aw-fxnav-head .aw-fxtoggle { flex: none; height: 24px; padding: 0 9px 0 7px; }
+
+.aw-fxnav-list { display: grid; align-content: start; gap: 4px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 2px 2px 8px; }
+.aw-nav-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 4px 8px; border-radius: var(--radius-card); background-color: var(--surface-7); box-shadow: var(--shadow-hair-soft); color: var(--text); text-align: left; cursor: pointer; transition: background-color var(--ease), filter var(--ease), opacity var(--ease); }
+.aw-nav-row:hover { background-color: var(--raised-2); }
+.aw-nav-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--cyan) 60%, transparent); outline-offset: -2px; }
+.aw-nav-row.focus { background-color: color-mix(in srgb, var(--cyan) 7%, var(--surface-7)); }
+.aw-nav-row.focus:hover { background-color: color-mix(in srgb, var(--cyan) 10%, var(--raised-2)); }
+.aw-nav-row.off { opacity: 0.62; }
+.aw-nav-row.off:hover { opacity: 0.85; }
+.aw-nav-row.dragging { opacity: 0.4; }
+.aw-nav-row.drop { background-color: var(--raised-7); }
+.aw-nav-main { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.aw-nav-name { min-width: 0; font-size: var(--font-title); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-nav-sub { min-width: 0; color: var(--muted); font-size: var(--font-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-nav-sub .off { color: var(--disabled); text-decoration: none; }
+.aw-nav-meta { flex: none; display: inline-flex; gap: 4px; }
+.aw-nav-chip { padding: 0 7px; border-radius: var(--radius-panel); background-color: var(--raised-1); color: var(--muted); font-size: var(--font-tiny); font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
+.aw-nav-chip.lit { background-color: color-mix(in srgb, var(--cyan) 16%, transparent); color: var(--cyan); }
+.aw-nav-chip.muted { background-color: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
+.aw-nav-caret { flex: none; display: grid; place-items: center; width: 16px; color: var(--muted); transition: color var(--ease), transform var(--ease); }
+.aw-nav-row:hover .aw-nav-caret { color: var(--text); transform: translateX(2px); }
+.aw-nav-open { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 6px; border-radius: var(--radius-button); color: var(--text); text-align: left; transition: background-color var(--ease), color var(--ease); }
+.aw-nav-open:hover { background-color: var(--hover); }
+.aw-nav-index { flex: none; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--radius-chip); background-color: var(--raised-1); color: var(--muted); font-size: var(--font-micro); font-weight: 700; line-height: 16px; text-align: center; }
+.aw-nav-row.fx .aw-pbar-row.compact { flex: 0 1 200px; min-width: 130px; }
+.aw-nav-remove { flex: none; color: var(--muted); transition: background-color var(--ease), color var(--ease); }
+.aw-nav-remove:enabled:hover { color: var(--red); background-color: color-mix(in srgb, var(--red) 12%, transparent); }
+.aw-nav-add { --dither-tone: var(--cyan); justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 28px; margin-top: 4px; padding: 0 12px 0 9px; border-radius: var(--radius-field); background-color: var(--surface-5); box-shadow: var(--shadow-hair-soft); color: var(--cyan); font-size: var(--font-body); font-weight: 700; transition: background-color var(--ease), filter var(--ease); }
+.aw-fxnav-list .aw-nav-add { --dither-base: var(--surface-5); }
+.aw-nav-add:hover { filter: brightness(1.2); }
+
+/* One effect's settings. */
+.aw-fxsheet { display: grid; gap: 8px; padding: 10px 12px 12px; border-radius: var(--radius-card); background-color: var(--surface-7); box-shadow: var(--shadow-hair-soft); }
+.aw-fxsheet-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.aw-fxsheet-name { min-width: 0; font-size: var(--font-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-fxsheet-about { margin: 0; color: var(--muted); font-size: var(--font-small); }
+.aw-fxsheet.off .aw-fxp { opacity: 0.62; }
+.aw-fxp { display: grid; gap: 4px; --pl: 13ch; }
+.aw-fxp .aw-param.kind-choice, .aw-fxp .aw-param.kind-boolean, .aw-fxp .aw-param.kind-text { grid-template-columns: var(--pl) minmax(0, 1fr); gap: 10px; min-height: 28px; padding: 0 4px; }
+.aw-fxp .aw-param .aw-param-label { font-size: var(--font-body); color: var(--text-soft); }
+.aw-fxp .aw-curve { height: 150px; }
+
+/* A number as a bar: label, a filled track to drag, the value, then its keyframe button. */
+.aw-pbar-row { display: grid; grid-template-columns: var(--pl, 13ch) minmax(0, 1fr) 8.5ch 22px; align-items: center; gap: 10px; min-height: 28px; padding: 0 4px; border-radius: var(--radius-button); transition: background-color var(--ease); }
+.aw-pbar-row:hover { background-color: var(--hover); }
+.aw-pbar-row.compact { grid-template-columns: minmax(0, 1fr) 6ch 22px; gap: 6px; padding: 0; }
+.aw-pbar-row.compact:hover { background-color: transparent; }
+.aw-pbar-label { min-width: 0; color: var(--text-soft); font-size: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--ease); }
+.aw-pbar-row:hover .aw-pbar-label { color: var(--text); }
+.aw-pbar { position: relative; height: 14px; border-radius: var(--radius-control); background-color: var(--sunk-3); box-shadow: var(--shadow-inset-soft); cursor: ew-resize; touch-action: none; outline: none; overflow: hidden; transition: background-color var(--ease), box-shadow var(--ease); }
+.aw-pbar-row.compact .aw-pbar { height: 10px; }
+.aw-pbar:hover { background-color: var(--sunk-5); }
+.aw-pbar:focus-visible { box-shadow: var(--shadow-inset-soft), 0 0 0 2px color-mix(in srgb, var(--cyan) 45%, transparent); }
+.aw-pbar .aw-pbar-fill { --dither-tone: var(--cyan); --dither-base: color-mix(in srgb, var(--cyan) 34%, var(--surface-6)); position: absolute; inset: 0 auto 0 0; min-width: 3px; border-radius: inherit; background-color: var(--dither-base); pointer-events: none; transition: filter var(--ease), background-color var(--ease); }
+.aw-pbar:hover .aw-pbar-fill, .aw-pbar.held .aw-pbar-fill { filter: brightness(1.25); }
+.aw-pbar.held .aw-pbar-fill { --dither-base: color-mix(in srgb, var(--cyan) 46%, var(--surface-6)); }
+.aw-nav-row.off .aw-pbar .aw-pbar-fill, .aw-fxsheet.off .aw-pbar .aw-pbar-fill { --dither-tone: var(--muted); --dither-base: color-mix(in srgb, var(--muted) 30%, var(--surface-6)); }
+.aw-pbar-value { min-width: 0; padding: 0 4px; border-radius: var(--radius-chip); color: var(--text-soft); font-family: var(--mono); font-size: var(--font-small); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; transition: background-color var(--ease), color var(--ease); }
+.aw-pbar-value:hover { background-color: var(--raised-1); color: var(--text); }
+.aw-pbar-input { width: 100%; min-width: 0; height: 22px; padding: 0 4px; border: 0; border-radius: var(--radius-chip); background-color: var(--raised-7); box-shadow: var(--shadow-inset-soft); color: var(--text); font-family: var(--mono); font-size: var(--font-small); text-align: right; outline: none; }
+@media (prefers-reduced-motion: reduce) { .aw-nav-row, .aw-nav-caret, .aw-pbar, .aw-pbar-fill, .aw-pbar-row, .aw-crumb { transition: none; } }
+/* The Effects path: the first crumb keeps its word, the current one shrinks last. */
+.aw-crumbs > .aw-crumb:first-child { flex: none; }
+.aw-crumb.here { flex-shrink: 0.35; }
+
+/* ---- The right-click menu of the tracks: big edit buttons, then the effects.
+   It stays inside the window and scrolls inside when it is taller. */
+.aw-ctx { position: fixed; z-index: 60; width: 320px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 8px; padding: 8px; border-radius: var(--radius-card); background: var(--surface-3); box-shadow: var(--shadow-menu); overflow: hidden; }
+.aw-ctx-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.aw-ctx-big { display: grid; justify-items: center; gap: 4px; padding: 8px 2px 6px; border-radius: var(--radius-button); background: var(--raised-2); box-shadow: var(--shadow-button); color: var(--text-soft); font-size: var(--font-tiny); font-weight: 700; transition: background-color var(--ease), color var(--ease), transform var(--ease-fast); }
+.aw-ctx-big .aw-ic { width: 18px; height: 18px; }
+.aw-ctx-big:hover { background: var(--raised-4); color: var(--cyan); }
+.aw-ctx-big:active { transform: translateY(1px); }
+.aw-ctx-big.off { color: var(--disabled); background: var(--raised-1); box-shadow: none; cursor: default; }
+.aw-ctx-big.off:hover { color: var(--disabled); background: var(--raised-1); }
+.aw-ctx-hint { margin: 0; padding: 0 4px; color: var(--muted); font-size: var(--font-tiny); }
+.aw-ctx .aw-fx-pop { position: static; width: auto; height: auto; min-height: 0; max-height: none; padding: 0; background: none; box-shadow: none; border: 0; overflow: hidden; }
+.aw-ctx .aw-fx-list { max-height: none; min-height: 0; overflow-y: auto; }
+
+/* ---- In-place effect controls, right above (or under) the selection. */
+.aw-inplace { --dither-tone: var(--cyan); position: fixed; z-index: 55; width: min(420px, calc(100vw - 16px)); display: grid; gap: 8px; padding: 10px 12px 10px; border-radius: var(--radius-card); border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent); background-color: var(--surface-3); box-shadow: var(--shadow-pop); }
+.aw-inplace-head { display: flex; align-items: center; gap: 8px; }
+.aw-inplace-title { font-weight: 700; color: var(--cyan); font-size: var(--font-body); }
+.aw-inplace-where { flex: 1 1 auto; color: var(--muted); font-size: var(--font-tiny); }
+.aw-inplace-x { width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-chip); color: var(--muted); transition: background-color var(--ease), color var(--ease); }
+.aw-inplace-x .aw-ic { width: 12px; height: 12px; }
+.aw-inplace-x:hover { background: var(--raised-3); color: var(--text); }
+.aw-inplace-params { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.aw-inplace-params .aw-param.kind-number { grid-template-columns: 12ch minmax(0, 1fr) 8ch 4ch; }
+.aw-inplace-params .aw-param.kind-choice, .aw-inplace-params .aw-param.kind-boolean, .aw-inplace-params .aw-param.kind-text { grid-template-columns: 12ch minmax(0, 1fr); }
+.aw-inplace-note { margin: 0; color: var(--muted); font-size: var(--font-tiny); }
+.aw-inplace-foot { display: flex; align-items: center; gap: 6px; }
+.aw-inplace-btn { height: 28px; padding: 0 11px; border-radius: var(--radius-button); background: var(--raised-2); box-shadow: var(--shadow-button); color: var(--text); font-size: var(--font-small); font-weight: 700; transition: filter var(--ease), background-color var(--ease); }
+.aw-inplace-btn:hover { background: var(--raised-4); }
+.aw-inplace-btn:disabled { color: var(--disabled); cursor: default; }
+.aw-inplace-btn.primary { --dither-tone: var(--green); --dither-base: var(--raised-2); color: var(--green); }
+.aw-inplace-btn.chain { --dither-tone: var(--cyan); --dither-base: var(--raised-2); color: var(--cyan); }
+.aw-inplace-btn.primary:hover, .aw-inplace-btn.chain:hover { filter: brightness(1.15); }
+
+/* ---- The small level meter in the toolbar. */
+.aw-group[data-group="meter"] { padding: 3px 6px; }
+.aw-group[data-group="meter"] .aw-meter { width: 96px; height: 24px; }
+
+/* Where an effect works: a tag on its row, and a box with a map on its page. */
+.aw-fx-range { flex: none; padding: 1px 7px; border-radius: var(--radius-chip); font-size: var(--font-tiny); color: var(--muted); background: var(--surface-3, #141922); white-space: nowrap; }
+.aw-fx-range.part { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 12%, var(--surface-3, #141922)); }
+.aw-fx-where { display: grid; gap: 6px; margin: 4px 0 10px; padding: 8px 10px; border-radius: var(--radius-field); background: var(--surface-2, #12161e); box-shadow: var(--shadow-low, 0 2px 6px rgb(0 0 0 / 0.35)); }
+.aw-fx-where-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--font-small); }
+.aw-fx-where-label { color: var(--muted); font-size: var(--font-tiny); text-transform: uppercase; letter-spacing: 0.05em; }
+.aw-fx-where-len { margin-left: auto; color: var(--muted); font-size: var(--font-tiny); }
+.aw-fx-where-map { position: relative; height: 10px; border-radius: 5px; background: var(--sunk-2, #0c0f14); overflow: hidden; }
+.aw-fx-where-map i { position: absolute; top: 0; bottom: 0; border-radius: 5px; background: linear-gradient(90deg, color-mix(in srgb, var(--cyan) 70%, transparent), color-mix(in srgb, var(--cyan) 40%, transparent)); box-shadow: 0 0 8px color-mix(in srgb, var(--cyan) 40%, transparent); }
+.aw-fx-where-actions { display: flex; gap: 6px; }
+.aw-fx-where-actions .dim { opacity: 0.55; }
+.aw-chip-btn { height: 24px; padding: 0 10px; border-radius: var(--radius-control); font-size: var(--font-small); color: var(--text); background: var(--raised-2, #1a202b); box-shadow: var(--shadow-button, 0 1px 3px rgb(0 0 0 / 0.45)); transition: background-color var(--ease) ease, color var(--ease) ease; }
+.aw-chip-btn:enabled:hover { background: var(--raised-4, #222b3c); color: var(--cyan); }
+.aw-chip-btn:disabled { color: var(--disabled); box-shadow: none; cursor: default; }
+
+/* ==== The bottom panel's panes, in the look of the toolbar and the timeline:
+   sentence-case labels at --font-small/--font-tiny, the small radii, raised
+   surfaces on one sunk well instead of outlined boxes, 26px rows, eased
+   hover. Selection is a tint with its icon; lit controls carry a faint Dot
+   Glow. No line along any single edge. */
+#audio .dock-pane { font-size: var(--font-body); }
+#audio .dock-pane.browser { gap: 6px; }
+
+/* Lit and selected things of the panes: the Dot Glow of dither.css, faint. */
+#audio #audio-files .file.sel,
+.aw-snap.on,
+.aw-hfolder.here > .aw-hfolder-head {
+  --dither-c: var(--dither-tone, var(--tone, var(--cyan)));
+  --dither-base: color-mix(in srgb, var(--dither-c) 10%, var(--surface-6));
+  background-image:
+    linear-gradient(135deg, transparent 0%, transparent 14%, var(--dither-base) 50%, var(--dither-base) 100%),
+    var(--dither-dots),
+    linear-gradient(135deg, color-mix(in srgb, var(--dither-c) 9%, transparent) 0%, transparent 50%);
+  background-size: 100% 100%, var(--dither-size), 100% 100%;
+}
+
+/* ---- Files: the tools as one raised group, the list on a sunk well. */
+#audio #audio-tools { gap: 1px; padding: 2px; border-radius: var(--radius-button); background: var(--surface-7); box-shadow: var(--shadow-hair-soft); }
+#audio #audio-tools .icon { width: 26px; height: 24px; border-radius: var(--radius-control); color: var(--text-soft); transition: background-color var(--ease), color var(--ease); }
+#audio #audio-tools .icon:enabled:hover { background: var(--hover); color: var(--text); }
+#audio #audio-tools .icon:enabled:active { background: var(--press); }
+#audio #audio-tools .icon:disabled { color: var(--disabled); background: none; }
+#audio #audio-tools .icon[aria-pressed="true"] { color: var(--cyan); background-color: color-mix(in srgb, var(--cyan) 16%, transparent); }
+#audio #audio-tools .split { width: 6px; height: 1px; margin: 0; background: none; }
+#audio #audio-files { gap: 1px; padding: 3px; border-radius: var(--radius-button); background: var(--surface-2); box-shadow: var(--shadow-inset-soft); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#audio #audio-files .file { min-height: 26px; padding: 0 8px; border-radius: var(--radius-control); font-size: var(--font-body); transition: background-color var(--ease), color var(--ease); }
+#audio #audio-files .file .when, #audio #audio-files .file .type, #audio #audio-files .file .num, #audio #audio-files .file .meta, #audio #audio-files .file .extra { font-size: var(--font-small); }
+#audio #audio-files button.file:hover { background-color: var(--raised-1); }
+#audio #audio-files .file.sel { background-color: var(--dither-base); }
+#audio #audio-files .file.sel .name { font-weight: 600; }
+#audio #audio-files:focus-within .file.sel { --dither-base: color-mix(in srgb, var(--tone, var(--cyan)) 16%, var(--surface-6)); }
+#audio #audio-files .file.sel:hover { filter: brightness(1.12); }
+#audio #audio-files.details .file.head { top: -3px; min-height: 22px; margin: 0 0 2px; padding-top: 0; padding-bottom: 0; border: 0; border-radius: var(--radius-control); background: var(--surface-6); font-size: var(--font-tiny); }
+#audio #audio-files .col { height: 22px; text-transform: none; font-size: var(--font-tiny); transition: color var(--ease); }
+#audio #audio-files.thumbs { gap: 4px; }
+#audio #audio-files.thumbs .file { border: 0; padding: 4px; border-radius: var(--radius-button); background-color: var(--surface-6); box-shadow: var(--shadow-hair-soft); }
+#audio #audio-files.thumbs .file:hover { border: 0; background-color: var(--raised-1); }
+#audio #audio-files > .nothing { font-size: var(--font-small); }
+#audio #audio-files > .nothing strong { font-size: var(--font-body); font-weight: 600; color: var(--text-soft); }
+
+/* ---- Spectrum: the plot on the same sunk well as the lists. */
+#audio .dock-pane.spectrum { padding: 18px 10px 8px; }
+#audio #spectrum { border-radius: var(--radius-button); background: var(--surface-2); box-shadow: var(--shadow-inset-soft); }
+
+/* ---- Effects: compact rows on the toolbar's radii, sentence-case labels. */
+.aw-fxnav-list { gap: 2px; }
+.aw-nav-row { min-height: 32px; padding: 3px 6px 3px 8px; border-radius: var(--radius-button); background-color: var(--surface-6); }
+.aw-nav-row:hover { background-color: var(--raised-1); }
+.aw-nav-name { font-size: var(--font-body); }
+.aw-nav-sub { font-size: var(--font-tiny); }
+.aw-nav-chip { border-radius: var(--radius-chip); line-height: 16px; padding: 0 5px; }
+.aw-nav-open { height: 24px; border-radius: var(--radius-control); }
+.aw-nav-add { height: 26px; border-radius: var(--radius-button); font-size: var(--font-small); }
+.aw-fxnav-back { width: 24px; height: 24px; border-radius: var(--radius-control); }
+.aw-crumb { height: 22px; line-height: 22px; border-radius: var(--radius-control); font-size: var(--font-small); }
+.aw-fxtoggle, .aw-fxnav-head .aw-fxtoggle { height: 24px; padding: 0 9px 0 7px; border-radius: var(--radius-button); font-size: var(--font-small); font-weight: 600; }
+.aw-fxtoggle:hover { background-color: var(--raised-9); }
+.aw-fxtoggle.on { --dither-base: var(--surface-6); }
+.aw-fxsheet { gap: 6px; padding: 8px 10px 10px; border-radius: var(--radius-button); background-color: var(--surface-6); }
+.aw-fxsheet-name { font-size: var(--font-body); }
+.aw-fxp .aw-param .aw-param-label, .aw-pbar-label { font-size: var(--font-small); }
+.aw-pbar-row { min-height: 26px; border-radius: var(--radius-control); }
+.aw-fx-where { gap: 4px; margin: 2px 0 8px; padding: 6px 8px; border-radius: var(--radius-button); background: var(--surface-3); box-shadow: var(--shadow-hair-soft); }
+.aw-fx-where-label { text-transform: none; letter-spacing: 0; font-size: var(--font-tiny); }
+.aw-fx-where-map, .aw-fx-where-map i { border-radius: var(--radius-chip); }
+.aw-fx-range { background: var(--surface-3); }
+.aw-fx-range.part { background: color-mix(in srgb, var(--cyan) 12%, var(--surface-3)); }
+.aw-chip-btn { height: 22px; padding: 0 8px; background: var(--raised-2); box-shadow: var(--shadow-hair-soft); transition: background-color var(--ease), color var(--ease); }
+.aw-chip-btn:enabled:hover { background: var(--raised-9); }
+.aw-chain-add { height: 26px; border-radius: var(--radius-button); background: var(--raised-4); box-shadow: var(--shadow-hair-soft); font-size: var(--font-small); }
+.aw-chain-add:enabled:hover { background: var(--raised-9); color: var(--cyan); }
+.aw-fx-card { border-radius: var(--radius-button); background: var(--surface-6); box-shadow: var(--shadow-hair-soft); }
+.aw-fx-card:hover { background: var(--raised-1); }
+.aw-fx-card.drop { background: var(--raised-7); }
+.aw-fx-badge { border-radius: var(--radius-chip); line-height: 16px; }
+.aw-fx-grip:hover, .aw-fx-title:hover { background: var(--hover); }
+/* The effects list (search, sections): section names in sentence case. */
+.aw-fx-search { height: 26px; border-radius: var(--radius-control); font-size: var(--font-body); }
+.aw-fx-head { margin: 8px 0 2px; padding: 2px 6px; background: var(--surface-6); text-transform: none; letter-spacing: 0; font-size: var(--font-tiny); font-weight: 600; }
+.aw-fx { border-radius: var(--radius-control); transition: background-color var(--ease); }
+.aw-fx-open { padding: 4px 8px; }
+.aw-fx-name { font-size: var(--font-body); }
+.aw-fx-about { font-size: var(--font-tiny); }
+.aw-fx-star { width: 24px; height: 24px; transition: color var(--ease), background-color var(--ease); }
+.aw-fx-star:hover { background: var(--hover); }
+
+/* ---- History: folders as raised groups, steps as 26px rows; the current
+   step tinted amber with a lit dot at its end. */
+.aw-history { gap: 2px; }
+.aw-hfolder { gap: 1px; padding: 2px; border-radius: var(--radius-button); background: var(--surface-3); box-shadow: var(--shadow-hair-soft); }
+.aw-hfolder.here { --dither-tone: var(--amber); background: color-mix(in srgb, var(--amber) 6%, var(--surface-3)); }
+.aw-hfolder-head { min-height: 24px; padding: 0 6px; border-radius: var(--radius-control); font-size: var(--font-small); font-weight: 600; transition: background-color var(--ease), color var(--ease); }
+.aw-hfolder-head:hover { background-color: var(--hover); color: var(--text); }
+.aw-hfolder.here > .aw-hfolder-head { background-color: var(--dither-base); }
+.aw-hfolder-count { border-radius: var(--radius-chip); background: var(--raised-1); line-height: 15px; padding: 0 5px; }
+.aw-hfolder-body { padding-left: 12px; }
+.aw-steprow { border-radius: var(--radius-control); }
+.aw-step { grid-template-columns: 3.5ch minmax(0, 1fr) auto; gap: 0 4px; min-height: 26px; padding: 0 8px; border-radius: var(--radius-control); font-size: var(--font-body); transition: background-color var(--ease), color var(--ease); }
+.aw-step:hover { background: var(--raised-1); }
+.aw-step-n { font-size: var(--font-tiny); font-variant-numeric: tabular-nums; }
+.aw-step.on { --dither-tone: var(--amber); background-color: var(--dither-base); }
+.aw-step.on .aw-step-name { font-weight: 600; }
+.aw-step.on::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--amber); box-shadow: 0 0 6px color-mix(in srgb, var(--amber) 60%, transparent); }
+.aw-steprow .aw-step.on::after { margin-right: -2px; }
+.aw-step-drop { border-radius: var(--radius-chip); }
+
+/* ---- The selection readout, moved into the timeline: the right end of the
+   overview row (snap, start, end, length, rate). The audio position is the
+   clock of the ruler's corner. The separate strip under the tracks is gone. */
+#aw { grid-template-rows: auto minmax(0, 1fr); }
+.aw-over-row { grid-template-columns: var(--aw-head) minmax(0, 1fr) auto; }
+.aw-over-row.no-overview .aw-over-area { visibility: hidden; pointer-events: none; }
+.aw-selbox { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 0 6px; background: var(--bar); white-space: nowrap; }
+.aw-selbox[hidden] { display: none; }
+.aw-sel-item { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 1px 0 7px; border-radius: var(--radius-control); background: var(--surface-10); box-shadow: var(--shadow-inset-soft); cursor: text; transition: background-color var(--ease); }
+.aw-sel-item:hover { background: var(--raised-1); }
+.aw-sel-item:focus-within { background: var(--raised-7); }
+.aw-sel-label { color: var(--muted); font-size: var(--font-tiny); text-transform: none; }
+.aw-sel-item:focus-within .aw-sel-label { color: var(--cyan); }
+.aw-selbox .aw-time, .aw-selbox .aw-time:hover, .aw-selbox .aw-time:focus { width: calc(12ch + 12px); height: 24px; padding: 0 5px; background: transparent; box-shadow: none; color: var(--text); font-family: var(--mono); font-size: var(--font-small); font-variant-numeric: tabular-nums; }
+.aw-snap { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 6px; border-radius: var(--radius-control); background-color: var(--raised-4); box-shadow: var(--shadow-hair-soft); color: var(--muted); font-size: var(--font-small); font-weight: 600; transition: background-color var(--ease), color var(--ease), filter var(--ease); }
+.aw-snap .aw-ic { width: 13px; height: 13px; }
+.aw-snap:hover { background-color: var(--raised-9); color: var(--text); }
+.aw-snap.on { --dither-tone: var(--cyan); background-color: var(--dither-base); color: var(--cyan); }
+.aw-snap.on:hover { filter: brightness(1.15); color: var(--cyan); }
+.aw-sel-rate { padding: 0 2px 0 4px; color: var(--muted); font-size: var(--font-tiny); font-variant-numeric: tabular-nums; }
+.aw-clock-text { font-variant-numeric: tabular-nums; }
+@media (max-width: 1280px) {
+  .aw-sel-rate { display: none; }
+  .aw-selbox .aw-time, .aw-selbox .aw-time:hover, .aw-selbox .aw-time:focus { width: calc(12ch + 8px); padding: 0 3px; }
+  .aw-sel-item { padding-left: 6px; }
+}
+@media (max-width: 1040px) {
+  .aw-snap span, .aw-sel-label { display: none; }
+  .aw-snap { padding: 0 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .aw-sel-item, .aw-snap, .aw-step, .aw-hfolder-head, #audio #audio-files .file { transition: none; } }
+.aw-history .aw-step.on { --dither-base: color-mix(in srgb, var(--amber) 13%, var(--surface-6)); }
+
+/* ---- Files dragged onto the tracks: a ghost where they land. */
+.aw-drop-ghost {
+  --dither-tone: var(--cyan);
+  --dither-base: color-mix(in srgb, var(--cyan) 10%, var(--surface-6));
+  position: absolute; top: 4px; bottom: 4px; min-width: 24px; z-index: 5;
+  display: flex; align-items: flex-start; padding: 4px 7px;
+  background-color: color-mix(in srgb, var(--cyan) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cyan) 70%, transparent);
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 14px rgb(65 214 224 / 0.22);
+  pointer-events: none; overflow: hidden;
+  transition: left var(--ease-fast), width var(--ease-mid), background-color var(--ease-fast), border-color var(--ease-fast);
+  animation: aw-drop-in var(--ease-mid);
+}
+.aw-drop-ghost.new { --dither-tone: var(--green); --dither-base: color-mix(in srgb, var(--green) 10%, var(--surface-6)); background-color: color-mix(in srgb, var(--green) 12%, transparent); border-color: color-mix(in srgb, var(--green) 70%, transparent); box-shadow: 0 0 14px rgb(72 214 147 / 0.2); }
+.aw-drop-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-small); font-weight: 700; color: var(--text); text-shadow: 0 1px 2px rgb(0 0 0 / 0.6); }
+.aw-drop-row { display: grid; grid-template-columns: var(--aw-head) minmax(0, 1fr); gap: 1px; height: 56px; margin-bottom: 1px; pointer-events: none; animation: aw-drop-in var(--ease-mid); }
+.aw-drop-head { display: flex; align-items: center; padding: 0 10px; border: 1px dashed color-mix(in srgb, var(--green) 55%, transparent); border-radius: var(--radius-control); background: color-mix(in srgb, var(--green) 7%, var(--surface-1)); color: var(--green); font-size: var(--font-small); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.aw-drop-lane { position: relative; overflow: hidden; border-radius: var(--radius-control); background: color-mix(in srgb, var(--green) 4%, var(--ground)); }
+.aw-tracks.dropping .aw-lane { cursor: copy; }
+.media-drag-chip {
+  position: fixed; left: 0; top: 0; z-index: 1000; max-width: 260px; padding: 4px 9px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--raised-6); border: 1px solid var(--line); border-radius: var(--radius-control);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.5); color: var(--text-soft); font-size: var(--font-small);
+  pointer-events: none; transition: border-color var(--ease-fast), color var(--ease-fast);
+}
+.media-drag-chip.ok { border-color: var(--cyan); color: var(--text); }
+@keyframes aw-drop-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .aw-drop-ghost, .aw-drop-row { transition: none; animation: none; } }

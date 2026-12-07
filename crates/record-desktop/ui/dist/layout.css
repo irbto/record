@@ -1,0 +1,141 @@
+/* Dockable panels (layout/index.ts): sections around the main pane, tab
+   groups of panels, floating windows, the snap targets of a drag, and the
+   Edit layout button of the title bar. Raised surfaces and small radii;
+   the picked tab is a tint with its icon and a faint Dot Glow. Outlines go
+   all the way round or not at all. */
+
+/* ---- Sections. */
+.lay-root { display: flex; min-width: 0; min-height: 0; }
+.lay-split { display: flex; min-width: 0; min-height: 0; }
+.lay-split.lay-row { flex-direction: row; }
+.lay-split.lay-col { flex-direction: column; }
+.lay-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.lay-main > * { flex: 1 1 auto; min-height: 0; min-width: 0; }
+
+/* The splitter between two sections: its shaded box is the hit area, a pill in its middle. */
+.lay-handle { flex: 0 0 8px; position: relative; display: grid; place-items: center; border-radius: var(--radius-control); touch-action: none; transition: background-color var(--ease-mid); }
+.lay-handle.lay-row { cursor: ew-resize; }
+.lay-handle.lay-col { cursor: ns-resize; }
+.lay-handle::after { content: ""; border-radius: var(--radius-hair); background: var(--dim); transition: background-color var(--ease-mid); }
+.lay-handle.lay-row::after { width: 3px; height: 40px; }
+.lay-handle.lay-col::after { width: 44px; height: 3px; }
+.lay-handle:hover, .lay-handle.dragging, .lay-handle:focus-visible { background: var(--hover); outline: 0; }
+.lay-handle:hover::after, .lay-handle.dragging::after, .lay-handle:focus-visible::after { background: var(--cyan); }
+.lay-handle.off { cursor: default; background: none; }
+.lay-handle.off::after { display: none; }
+
+/* ---- A tab group: its strip of tabs over its page. */
+.lay-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--bar-line); border-radius: var(--radius-card); background: var(--surface-2); transition: border-color var(--ease-mid), box-shadow var(--ease-mid); }
+.lay-strip { flex: none; display: flex; align-items: center; gap: 2px; min-height: 30px; padding: 3px 4px; background: var(--surface-6); overflow: hidden; }
+.lay-spacer { flex: 1 1 auto; min-width: 4px; }
+.lay-body { flex: 1 1 auto; position: relative; min-height: 0; min-width: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+/* The pages: the room of the group, without the space the old dock left for its tabs. */
+.lay-body > .dock-pane:not(#lay-x) { grid-area: 1 / 1; height: auto; min-height: 0; min-width: 0; padding: 8px 10px; }
+.lay-body > .dock-pane.spectrum:not(#lay-x) { padding: 8px 10px 8px 6px; }
+
+/* The tabs: compact labels on the strip; the picked one raised and tinted. */
+.lay-strip .lay-tab { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; height: 23px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-button); background-color: transparent; color: var(--muted); font-size: var(--font-small); font-weight: 600; letter-spacing: 0.02em; text-transform: none; white-space: nowrap; box-shadow: none; cursor: pointer; transition: background-color var(--ease-mid), color var(--ease-mid), border-color var(--ease-mid), filter var(--ease-mid); }
+.lay-strip .lay-tab .deck-ic { width: 13px; height: 13px; color: var(--muted); transition: color var(--ease-mid); }
+.lay-strip .lay-tab:hover { background-color: var(--raised-1); color: var(--text-soft); }
+.lay-strip .lay-tab:active { background-color: var(--press); }
+.lay-strip .lay-tab[aria-selected="true"] { --dither-base: color-mix(in srgb, var(--dither-c) 7%, var(--raised-1)); background-color: var(--dither-base); border-color: color-mix(in srgb, var(--tone, var(--cyan)) 22%, transparent); color: var(--text); box-shadow: var(--shadow-hair-soft); }
+.lay-strip .lay-tab[aria-selected="true"] .deck-ic { color: var(--tone, var(--cyan)); }
+.lay-strip .lay-tab[aria-selected="true"]:hover { filter: brightness(1.12); }
+.lay-strip .lay-tab .dock-count { font-size: var(--font-tiny); font-weight: 400; }
+.lay-strip .lay-tab:focus-visible { outline: 1px solid var(--tone, var(--cyan)); outline-offset: 1px; }
+
+/* The grip on each tab: only in layout mode. */
+.lay-grip { display: none; width: 10px; height: 14px; margin: 0 -2px 0 -4px; color: var(--muted); cursor: grab; }
+.lay-grip .lay-ic { width: 14px; height: 14px; margin-left: -2px; fill: currentColor; stroke: none; }
+.lay-editing .lay-grip { display: inline-grid; place-items: center; }
+.lay-editing .lay-strip .lay-tab { cursor: grab; }
+.lay-editing .lay-strip .lay-tab:hover .lay-grip { color: var(--cyan); }
+
+/* The small buttons at the end of a strip: fold, dock back. */
+.lay-btn { flex: none; display: grid; place-items: center; width: 23px; height: 23px; padding: 0; border: 0; border-radius: var(--radius-button); background: transparent; color: var(--muted); cursor: pointer; transition: background-color var(--ease-mid), color var(--ease-mid); }
+.lay-btn:hover { background: var(--raised-1); color: var(--text); }
+.lay-btn:active { background: var(--press); }
+.lay-btn .lay-ic { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.lay-fold .lay-ic { transition: transform var(--ease-mid); }
+.lay-group.collapsed .lay-fold .lay-ic { transform: rotate(180deg); }
+
+/* Folded: the strip alone. Standing in a row, the strip turns upright: icons only. */
+.lay-group.collapsed > .lay-body { display: none; }
+.lay-group.collapsed.in-row > .lay-strip { flex-direction: column; flex: 1 1 auto; padding: 4px 3px; gap: 4px; }
+.lay-group.collapsed.in-row .lay-spacer { display: none; }
+.lay-group.collapsed.in-row .lay-fold { order: -1; }
+.lay-group.collapsed.in-row .lay-fold .lay-ic { transform: rotate(90deg); }
+.lay-group.collapsed.in-row .lay-tab { width: 26px; height: 26px; padding: 0; justify-content: center; }
+.lay-group.collapsed.in-row .lay-tab .tab-name,
+.lay-group.collapsed.in-row .lay-tab .dock-count,
+.lay-group.collapsed.in-row .lay-tab .lay-grip { display: none; }
+
+/* Layout mode: every group shows its whole outline in the accent. */
+.lay-editing .lay-group { border-color: color-mix(in srgb, var(--cyan) 30%, var(--bar-line)); border-style: dashed; }
+.lay-editing .lay-group:hover { border-color: color-mix(in srgb, var(--cyan) 55%, var(--bar-line)); }
+
+/* ---- Floating windows. */
+.lay-floats { display: contents; }
+.lay-float { position: fixed; z-index: 30; display: flex; min-width: 0; min-height: 0; border-radius: var(--radius-card); box-shadow: var(--shadow-pop); }
+.lay-float > .lay-group { flex: 1 1 auto; border-color: var(--line); background: var(--surface-3); }
+.lay-float .lay-strip { cursor: grab; background: var(--raised-1); }
+.lay-float .lay-strip .lay-tab:not([aria-selected="true"]):hover { background-color: var(--raised-6); }
+.lay-cursor-grabbing, .lay-cursor-grabbing * { cursor: grabbing !important; user-select: none; }
+.lay-cursor-ew, .lay-cursor-ew * { cursor: ew-resize !important; user-select: none; }
+.lay-cursor-ns, .lay-cursor-ns * { cursor: ns-resize !important; user-select: none; }
+.lay-cursor-n *, .lay-cursor-s * { cursor: ns-resize !important; user-select: none; }
+.lay-cursor-e *, .lay-cursor-w * { cursor: ew-resize !important; user-select: none; }
+.lay-cursor-nw *, .lay-cursor-se * { cursor: nwse-resize !important; user-select: none; }
+.lay-cursor-ne *, .lay-cursor-sw * { cursor: nesw-resize !important; user-select: none; }
+
+/* The edges and corners that resize a window. */
+.lay-rz { position: absolute; z-index: 2; touch-action: none; }
+.lay-rz.n, .lay-rz.s { left: 10px; right: 10px; height: 7px; cursor: ns-resize; }
+.lay-rz.e, .lay-rz.w { top: 10px; bottom: 10px; width: 7px; cursor: ew-resize; }
+.lay-rz.n { top: -3px; }
+.lay-rz.s { bottom: -3px; }
+.lay-rz.e { right: -3px; }
+.lay-rz.w { left: -3px; }
+.lay-rz.ne, .lay-rz.nw, .lay-rz.se, .lay-rz.sw { width: 13px; height: 13px; }
+.lay-rz.nw { top: -3px; left: -3px; cursor: nwse-resize; }
+.lay-rz.se { bottom: -3px; right: -3px; cursor: nwse-resize; }
+.lay-rz.ne { top: -3px; right: -3px; cursor: nesw-resize; }
+.lay-rz.sw { bottom: -3px; left: -3px; cursor: nesw-resize; }
+
+/* ---- Snap targets while a panel drags. */
+.lay-overlay { position: fixed; inset: 0; z-index: 48; pointer-events: none; }
+.lay-zone { position: fixed; border: 1px dashed color-mix(in srgb, var(--cyan) 26%, transparent); border-radius: var(--radius-button); background: color-mix(in srgb, var(--cyan) 3%, transparent); }
+.lay-zone.section { border-style: solid; border-color: color-mix(in srgb, var(--cyan) 16%, transparent); background: none; }
+.lay-zone.corner { background: color-mix(in srgb, var(--cyan) 7%, transparent); }
+.lay-preview { position: fixed; display: grid; place-items: center; border: 1.5px solid var(--cyan); border-radius: var(--radius-card); background-color: color-mix(in srgb, var(--cyan) 16%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 10%, transparent), var(--shadow-float); transition: left var(--ease-out), top var(--ease-out), width var(--ease-out), height var(--ease-out); }
+.lay-preview-label { padding: 3px 9px; border-radius: var(--radius-button); background: var(--surface-6); box-shadow: var(--shadow-lift); color: var(--text); font-size: var(--font-small); font-weight: 600; white-space: nowrap; }
+.lay-ghost { --dither-tone: var(--cyan); --dither-base: var(--raised-1); position: fixed; z-index: 49; display: grid; gap: 1px; padding: 5px 10px; border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent); border-radius: var(--radius-button); background-color: var(--raised-1); box-shadow: var(--shadow-menu); color: var(--text); font-size: var(--font-small); font-weight: 600; pointer-events: none; white-space: nowrap; }
+.lay-ghost::after { content: attr(data-where); color: var(--muted); font-weight: 400; font-size: var(--font-tiny); }
+
+/* ---- The Edit layout button of the title bar, beside Activity. */
+.layout-toggle { --dither-tone: var(--muted); display: inline-flex; align-items: center; gap: 6px; height: var(--control); margin-right: 8px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--dither-tone) 35%, transparent); border-radius: var(--radius-field); background: var(--surface-11); color: var(--muted); font-size: var(--font-body); font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-button); cursor: pointer; transition: filter var(--ease-out), box-shadow var(--ease-out), color var(--ease-out); }
+.layout-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
+.layout-toggle:hover { color: var(--text); filter: brightness(1.18); box-shadow: var(--shadow-button-hover); }
+.layout-toggle:active { filter: brightness(0.95); box-shadow: var(--shadow-low); }
+.layout-toggle.on {
+  --dither-tone: var(--cyan);
+  --dither-c: var(--cyan);
+  --dither-base: color-mix(in srgb, var(--cyan) 10%, var(--surface-11));
+  color: var(--cyan);
+  background-image:
+    linear-gradient(135deg, transparent 0%, transparent 14%, var(--dither-base) 50%, var(--dither-base) 100%),
+    var(--dither-dots),
+    linear-gradient(135deg, color-mix(in srgb, var(--dither-c) 9%, transparent) 0%, transparent 50%);
+  background-size: 100% 100%, var(--dither-size), 100% 100%;
+  background-color: var(--dither-base);
+}
+
+/* The little sheet under it while layout mode is on. */
+.lay-menu { position: fixed; z-index: 52; display: grid; gap: 8px; width: 290px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--cyan) 22%, transparent); border-radius: var(--radius-card); background: var(--surface-3); box-shadow: var(--shadow-pop); font-size: var(--font-body); }
+.lay-menu-title { color: var(--cyan); font-weight: 700; font-size: var(--font-label); }
+.lay-menu-hint { color: var(--text-soft); font-size: var(--font-small); line-height: 1.45; }
+.lay-menu-row { display: flex; gap: 6px; justify-content: flex-end; }
+.lay-menu-btn { height: 26px; padding: 0 12px; border: 0; border-radius: var(--radius-button); background: var(--raised-2); color: var(--text); font-size: var(--font-small); font-weight: 600; box-shadow: var(--shadow-hair-soft); cursor: pointer; transition: background-color var(--ease-mid), color var(--ease-mid); }
+.lay-menu-btn:hover { background: var(--raised-7); }
+.lay-menu-btn.go { background: color-mix(in srgb, var(--cyan) 18%, var(--raised-2)); color: var(--cyan); }
+.lay-menu-btn.go:hover { background: color-mix(in srgb, var(--cyan) 28%, var(--raised-2)); }

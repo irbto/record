@@ -1,0 +1,133 @@
+/* The theme: the single place to change the look of record. Every other
+   sheet reads these tokens and holds no values of its own for them, so a
+   colour, a size, a shadow or a timing is changed here and nowhere else.
+   This sheet is loaded first.
+
+   Token groups, in order:
+     1. Colours      the ground, lines, text, the five tones, and the states
+     2. Surfaces     the dark fills: sunk wells, flat surfaces, raised controls
+     3. Controls     the height of a toolbar control
+     4. Fonts        the typeface and the scale of sizes
+     5. Shadows      inset wells, lifted controls, floating menus and dialogs
+     6. Radii        the corner of a chip, a control, a card, a sheet
+     7. Timing       how long a hover or a press takes to ease
+     8. Dot Glow     the grid of dots that dither.css lays over a surface */
+
+:root {
+  color-scheme: dark;
+
+  /* 1. Colours */
+  --ground: #0c0c0c;
+  --line: #374152;
+  --text: #e2e8f0;
+  --muted: #7e8b9e;
+  --dim: #2a313d;
+  --hover: #151b26;
+  --row: #1e293b;
+  --red: #f74b67;
+  --cyan: #41d6e0;
+  --green: #48d693;
+  --purple: #ac7aff;
+  --amber: #f4b749;
+  /* The frame of the window, a control that is held down, and a control
+     that cannot be used. */
+  --bar: #12151b;
+  --bar-line: #1f2530;
+  --press: #273142;
+  --disabled: #4a5568;
+  /* Words a step under --text, and a line a step under --line. */
+  --text-soft: #b9c3d2;
+  --line-soft: #3a4250;
+
+  /* 2. Surfaces, each group from darkest to lightest. Sunk ones lie under
+     the frame (wells, tracks, viewers), surfaces are panels and rows, and
+     raised ones are buttons and what is hovered. */
+  --sunk-1: #0a0d12;
+  --sunk-2: #0b0e13;
+  --sunk-3: #0d1015;
+  --sunk-4: #0e1218;
+  --sunk-5: #0f1218;
+  --surface-1: #10141b;
+  --surface-2: #11151c;
+  --surface-3: #111620;
+  --surface-4: #12161e;
+  --surface-5: #131820;
+  --surface-6: #141922;
+  --surface-7: #141a24;
+  --surface-8: #151a23;
+  --surface-9: #161b24;
+  --surface-10: #161c26;
+  --surface-11: #171c25;
+  --surface-12: #171c26;
+  --surface-13: #172030;
+  --raised-1: #1a202a;
+  --raised-2: #1a202b;
+  --raised-3: #1a2130;
+  --raised-4: #1a212d;
+  --raised-5: #1b212b;
+  --raised-6: #1c2330;
+  --raised-7: #1d2a3a;
+  --raised-8: #1e2531;
+  --raised-9: #222832;
+
+  /* 3. Controls: the size every control of a toolbar shares. */
+  --control: 28px;
+
+  /* 4. Fonts */
+  --mono:"Cascadia Mono", "Cascadia Code", Consolas, "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  --font-micro: 10px;
+  --font-tiny: 10.5px;
+  --font-small: 11px;
+  --font-label: 11.5px;
+  --font-body: 12px;
+  --font-strong: 12.5px;
+  --font-title: 13px;
+  --font-base: 14px;
+
+  /* 5. Shadows */
+  --shadow-inset: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  --shadow-inset-soft: inset 0 1px 2px rgb(0 0 0 / 0.45);
+  --shadow-hair: 0 1px 2px rgb(0 0 0 / 0.5);
+  --shadow-hair-soft: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-low: 0 1px 3px rgb(0 0 0 / 0.5);
+  --shadow-low-soft: 0 1px 3px rgb(0 0 0 / 0.45);
+  --shadow-badge: 0 1px 4px rgb(0 0 0 / 0.5);
+  --shadow-lift: 0 2px 6px rgb(0 0 0 / 0.35);
+  --shadow-lift-wide: 0 2px 10px rgb(0 0 0 / 0.35);
+  --shadow-button: 0 3px 8px rgb(0 0 0 / 0.45), 0 1px 0 rgb(0 0 0 / 0.5);
+  --shadow-button-hover: 0 5px 12px rgb(0 0 0 / 0.5), 0 1px 0 rgb(0 0 0 / 0.5);
+  --shadow-float: 0 4px 14px rgb(0 0 0 / 0.5);
+  --shadow-menu: 0 8px 22px rgb(0 0 0 / 0.5);
+  --shadow-pop: 0 12px 28px rgb(0 0 0 / 0.6);
+  --shadow-pop-wide: 0 12px 32px rgb(0 0 0 / 0.55);
+  --shadow-dialog: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 48px rgb(0 0 0 / 0.65), 0 2px 8px rgb(0 0 0 / 0.5);
+
+  /* 6. Radii */
+  --radius-hair: 2px;
+  --radius-chip: 3px;
+  --radius-control: 4px;
+  --radius-button: 5px;
+  --radius-field: 6px;
+  --radius-card: 8px;
+  --radius-panel: 9px;
+  --radius-sheet: 12px;
+  --radius-round: 50%;
+
+  /* 7. Timing */
+  --ease-fast: 0.12s ease;
+  --ease: 0.14s ease;
+  --ease-mid: 0.15s ease;
+  --ease-slow: 0.16s ease;
+  --ease-out: 160ms ease-out;
+  --ease-out-slow: 180ms ease-out;
+
+  /* 8. Dot Glow: one dot every 4 px, a breath brighter than what lies
+     under it. */
+  --dither-dots: radial-gradient(circle at 50% 50%, rgb(255 255 255 / 0.035) 0.65px, transparent 1.05px);
+  --dither-size: 4px 4px;
+}
+
+/* Where more contrast is asked for, the dots go. */
+@media (prefers-contrast: more) {
+  :root { --dither-dots: linear-gradient(transparent, transparent); }
+}

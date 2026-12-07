@@ -1,0 +1,132 @@
+/* The dithered look of the home cards, shared: a soft glow in the colour of
+   the thing (--dither-tone, or --tone), under a fine grid of dots, both
+   coming in from the top left corner at 135° and gone by the middle, so only
+   the leading half of a control carries it. Load this sheet last.
+
+   A background layer cannot be faded by itself, so the dots are faded by a
+   third layer over them: clear at the corner, the colour of the surface
+   (--dither-base) by the middle. */
+
+.dither,
+#video .vt-head.video,
+#video .vt-head.audio,
+#video .ic[aria-pressed="true"],
+.icon[aria-pressed="true"],
+.aw-tp.on,
+.aw-icon.on,
+.aw-seg-item.on,
+.aw-step.on,
+.dock-tab[aria-selected="true"],
+.viewer-head .vmode button[aria-pressed="true"],
+.deck.pops .deck-btn.on,
+.ie-tab.on,
+.vce-mask.on,
+.vce-tab[aria-selected="true"],
+.vce-sidetab[aria-selected="true"],
+.otile[aria-checked="true"],
+.vaction,
+.round.big,
+.nav-card.current .nav-main,
+.nav-button {
+  --dither-c: var(--dither-tone, var(--tone, var(--cyan)));
+  --dither-base: color-mix(in srgb, var(--dither-c) 6%, var(--surface-6));
+  background-image:
+    linear-gradient(135deg, transparent 0%, transparent 14%, var(--dither-base) 50%, var(--dither-base) 100%),
+    var(--dither-dots),
+    linear-gradient(135deg, color-mix(in srgb, var(--dither-c) 9%, transparent) 0%, transparent 50%);
+  background-size: 100% 100%, var(--dither-size), 100% 100%;
+}
+
+/* Track heads: the blue of the home cards for picture, green for sound. */
+#video .vt-head.video { --dither-tone: var(--purple); --dither-base: var(--surface-4); }
+#video .vt-head.audio { --dither-tone: var(--green); --dither-base: var(--surface-4); }
+
+/* Each state keeps its own colour. */
+.aw-tp.rec.on { --dither-tone: var(--red); }
+.aw-tp[data-id="aw-pause"].on, .aw-step.on { --dither-tone: var(--amber); }
+
+/* Save in the quiet colour of the bar; Export in its call to act. */
+.vaction { --dither-tone: var(--muted); --dither-base: var(--surface-11); }
+.vaction.go { --dither-tone: var(--cyan); }
+.vaction:hover { --dither-base: #1d2430; }
+
+
+/* The record button: a red glow over the ground, its dots fading with it. */
+.round.big { --dither-tone: var(--red); --dither-base: var(--ground); }
+.round.big.record:enabled:hover, .round.big.stop { --dither-base: color-mix(in srgb, var(--red) 16%, var(--ground)); }
+
+/* The screens: the current card glows in its colour, the screen button in the quiet colour of the bar. */
+.nav-card.current .nav-main { --dither-base: color-mix(in srgb, var(--tone) 13%, var(--surface-11)); }
+.nav-button { --dither-tone: var(--muted); --dither-base: var(--bar); }
+
+/* Icons in a lit control take the faintest stipple, fading the same way: a
+   shade lighter in one dot of four at the top left, plain by the middle. */
+#video .ic[aria-pressed="true"] svg,
+.icon[aria-pressed="true"] svg,
+.aw-tp.on svg,
+.aw-icon.on svg,
+.dock-tab[aria-selected="true"] svg,
+.vaction svg {
+  -webkit-mask-image: linear-gradient(135deg, transparent 0%, transparent 50%, #000 50%), radial-gradient(circle at 50% 50%, #000 0.7px, rgb(0 0 0 / 0.8) 0.95px);
+  mask-image: linear-gradient(135deg, transparent 0%, transparent 50%, #000 50%), radial-gradient(circle at 50% 50%, #000 0.7px, rgb(0 0 0 / 0.8) 0.95px);
+  -webkit-mask-size: 100% 100%, 2px 2px;
+  mask-size: 100% 100%, 2px 2px;
+  -webkit-mask-composite: source-over;
+  mask-composite: add;
+}
+
+/* Hovered or focused options of every menu, list and popover glow too, and
+   their words take a vivid colour, as the Save clip button does. */
+.item:enabled:hover,
+.item:focus-visible,
+.item[aria-expanded="true"],
+.pop-item:enabled:hover,
+.pop-item:focus-visible,
+.mx-menu-item:enabled:hover,
+.mx-menu-item:focus-visible,
+.ie-menu-item:enabled:hover,
+.ie-menu-item:focus,
+.aw-fx:hover,
+.aw-fx:focus-within,
+.aw-tile:hover,
+.aw-tile:focus-visible,
+.vsrc-row:hover,
+.vsrc-row.active,
+.vso-row:hover,
+.opt:hover {
+  --dither-c: var(--dither-tone, var(--cyan));
+  --dither-base: color-mix(in srgb, var(--dither-c) 6%, var(--surface-9));
+  background-color: var(--dither-base);
+  background-image:
+    linear-gradient(135deg, transparent 0%, transparent 14%, var(--dither-base) 50%, var(--dither-base) 100%),
+    var(--dither-dots),
+    linear-gradient(135deg, color-mix(in srgb, var(--dither-c) 9%, transparent) 0%, transparent 50%);
+  background-size: 100% 100%, var(--dither-size), 100% 100%;
+  color: color-mix(in srgb, var(--dither-c) 70%, #ffffff);
+  transition: background-color var(--ease), color var(--ease);
+}
+/* The name inside a hovered option brightens with it; its hint stays quiet. */
+.aw-fx:hover .aw-fx-name, .aw-tile:hover strong, .aw-tile:hover b, .item:enabled:hover .label, .pop-item:enabled:hover .pop-label {
+  color: color-mix(in srgb, var(--dither-c, var(--cyan)) 70%, #ffffff);
+}
+/* A danger option glows red. */
+.pop-item.danger:enabled:hover, .item.danger:enabled:hover { --dither-tone: var(--red); }
+/* Options that do nothing stay plain. */
+.item[aria-disabled="true"]:hover, .item[aria-disabled="true"]:focus, .aw-menu .item.head:hover, .aw-menu .item.head:focus { background-image: none; background-color: transparent; color: inherit; }
+@media (prefers-reduced-motion: reduce) { .item, .pop-item, .aw-fx, .aw-tile { transition: none; } }
+
+/* History steps glow softer than controls: a list reads better calm. */
+.aw-step.on, .vh-step.on, .vh-step.current, .ie-hist-row.on {
+  --dither-base: color-mix(in srgb, var(--dither-c, var(--amber)) 7%, var(--surface-6));
+  background-image:
+    linear-gradient(135deg, transparent 0%, transparent 14%, var(--dither-base) 45%, var(--dither-base) 100%),
+    var(--dither-dots),
+    linear-gradient(135deg, color-mix(in srgb, var(--dither-c, var(--amber)) 6%, transparent) 0%, transparent 45%);
+}
+
+/* Track heads: calm at rest, glowing when the pointer is on them. Picture is
+   purple, sound is green, so the two kinds read apart at a glance. */
+#video .vt-head { transition: background-color var(--ease-slow), filter var(--ease-slow), box-shadow var(--ease-slow); }
+#video .vt-head.video:hover { --dither-base: color-mix(in srgb, var(--purple) 16%, var(--surface-6)); filter: brightness(1.18); box-shadow: 0 0 14px -4px color-mix(in srgb, var(--purple) 55%, transparent); }
+#video .vt-head.audio:hover { --dither-base: color-mix(in srgb, var(--green) 16%, var(--surface-6)); filter: brightness(1.18); box-shadow: 0 0 14px -4px color-mix(in srgb, var(--green) 55%, transparent); }
+@media (prefers-reduced-motion: reduce) { #video .vt-head { transition: none; } }

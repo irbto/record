@@ -1,0 +1,193 @@
+/* The audio mixer: channel strips of the console (.mx-full: the Mixer tab of
+   the audio screen and the Audio sources page of the video screen) and the
+   compact rows (.mx-compact). Text is 11-12px. Surfaces stand apart by
+   shadow and contrast: no outlines, no lines along any edge. The colour of a
+   source kind is in the Dot Glow (dither.css) of its strip, of its pan knob
+   and of a switch that is on; the meters draw the same dots on canvas. Every control's visible
+   box is its whole hit area, and every hover eases in. */
+
+.mx { --mx-k: var(--cyan); --mx-ease: var(--ease-slow); font-size: var(--font-body); line-height: 1.3; min-width: 0; }
+.mx .k-output { --mx-k: var(--cyan); }
+.mx .k-input { --mx-k: var(--green); }
+.mx .k-app { --mx-k: var(--purple); }
+.mx .k-exceptApp { --mx-k: var(--amber); }
+.mx-ic { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+
+.mx-head { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.mx-note { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-add { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px; border-radius: var(--radius-control); background-color: var(--raised-3); box-shadow: var(--shadow-low-soft); color: var(--text); font-size: var(--font-small); font-weight: 600; white-space: nowrap; flex: none; transition: background-color var(--mx-ease), color var(--mx-ease), filter var(--mx-ease); }
+.mx-add:hover { background-color: var(--raised-9); color: var(--cyan); }
+.mx-add:active, .mx-add[aria-expanded="true"] { background-color: var(--press); }
+.mx-empty { color: var(--muted); font-size: var(--font-body); padding: 10px 2px; }
+
+/* ---- The icon of a source kind, plain, beside the name. */
+.mx-kind { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; color: var(--mx-k); }
+.mx-kind .mx-ic { width: 14px; height: 14px; }
+
+/* ---- Switches and small buttons. A switch that is on takes a tint of its
+   colour with the Dot Glow, and its icon changes. */
+.mx-tog { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 22px; height: 20px; padding: 0; border-radius: var(--radius-control); background-color: var(--raised-1); color: var(--muted); font-size: var(--font-small); font-weight: 700; line-height: 1; flex: none; transition: background-color var(--mx-ease), color var(--mx-ease), filter var(--mx-ease); }
+.mx-tog:hover { color: var(--text); background-color: var(--raised-9); }
+.mx-tog:active { background-color: var(--press); }
+.mx-tog .mx-ic { width: 12px; height: 12px; }
+.mx-tog .mx-ic-on, .mx-tog[aria-pressed="true"] .mx-ic-off { display: none; }
+.mx-tog[aria-pressed="true"] .mx-ic-on { display: contents; }
+.mx-tog.labelled { width: auto; min-width: 0; padding: 0 6px; }
+.mx-tog-label { letter-spacing: 0.02em; }
+.mx-tog.mute { --dither-tone: var(--red); }
+.mx-tog.solo { --dither-tone: var(--amber); }
+.mx-tog.own { --dither-tone: var(--cyan); }
+.mx-tog[aria-pressed="true"] { --dither-base: color-mix(in srgb, var(--dither-tone) 20%, var(--surface-9)); background-color: var(--dither-base); color: var(--dither-tone); }
+.mx-tog[aria-pressed="true"]:hover { filter: brightness(1.18); color: var(--dither-tone); }
+.mx-tog.remove:hover { background-color: rgb(247 75 103 / 0.18); color: var(--red); }
+
+/* ---- The clip light: a small lamp; its box is the whole hit area. */
+.mx-clip { width: 100%; height: 6px; border-radius: var(--radius-hair); background-color: color-mix(in srgb, var(--red) 12%, var(--surface-4)); flex: none; transition: background-color var(--mx-ease), box-shadow var(--mx-ease); }
+.mx-clip.on { background-color: var(--red); box-shadow: 0 0 6px rgb(247 75 103 / 0.7); }
+.mx-clip:hover { background-color: color-mix(in srgb, var(--red) 22%, var(--surface-4)); }
+.mx-clip.on:hover { background-color: color-mix(in srgb, var(--red) 80%, var(--text)); }
+
+/* ---- The fader: a plain groove; the whole groove takes the pointer. */
+.mx-fader { position: relative; flex: none; border-radius: var(--radius-button); background-color: var(--surface-4); touch-action: none; cursor: grab; transition: background-color var(--mx-ease); }
+.mx-fader:active { cursor: grabbing; }
+.mx-fader:hover { background-color: var(--raised-1); }
+.mx-fader:focus-visible { outline-offset: 1px; }
+.mx-fader-fill { position: absolute; border-radius: var(--radius-control); background-color: color-mix(in srgb, var(--mx-k) 26%, transparent); pointer-events: none; }
+.mx-fader.muted .mx-fader-fill { background-color: rgb(126 139 158 / 0.18); }
+.mx-fader-zero { position: absolute; background-color: var(--line); pointer-events: none; }
+.mx-thumb { position: absolute; border-radius: var(--radius-chip); background: linear-gradient(#e9eef5, #aab4c3); box-shadow: 0 1px 2px rgb(0 0 0 / 0.6); }
+.mx-fader.v { width: 22px; height: 100%; }
+.mx-fader.v .mx-fader-fill { left: 8px; right: 8px; bottom: 3px; }
+.mx-fader.v .mx-fader-zero { left: 3px; right: 3px; height: 1px; }
+.mx-fader.v .mx-thumb { left: 1px; right: 1px; height: 12px; }
+.mx-fader.v .mx-thumb::after { content: ""; position: absolute; left: 3px; right: 3px; top: 5.5px; height: 1px; background: var(--disabled); }
+.mx-fader.h { width: 100%; height: 14px; }
+.mx-fader.h .mx-fader-fill { top: 5px; bottom: 5px; left: 3px; }
+.mx-fader.h .mx-fader-zero { top: 2px; bottom: 2px; width: 1px; }
+.mx-fader.h .mx-thumb { top: 1px; bottom: 1px; width: 12px; }
+
+/* The scale beside a fader: numbers only, no clicks. */
+.mx-scale { position: relative; width: 16px; height: 100%; flex: none; pointer-events: none; }
+.mx-scale span { position: absolute; right: 0; transform: translateY(50%); font-size: 9px; line-height: 1; color: var(--muted); }
+.mx-scale span.zero { color: var(--text); }
+
+/* ---- The pan knob: the round face, in the faint Dot Glow, is the hit area. */
+.mx-knob { display: grid; place-items: center; border-radius: var(--radius-round); --dither-tone: color-mix(in srgb, var(--mx-k) 60%, transparent); --dither-base: var(--surface-12); background-color: var(--surface-12); box-shadow: var(--shadow-low); flex: none; touch-action: none; cursor: ns-resize; transition: filter var(--mx-ease); }
+.mx-knob:hover { filter: brightness(1.22); }
+.mx-knob svg { width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; }
+.mx-knob-track { stroke: var(--dim); stroke-width: 1.6; }
+.mx-knob-value { stroke: var(--mx-k); stroke-width: 1.6; }
+.mx-knob-hand { stroke: var(--text); stroke-width: 1.5; }
+
+.mx-db { width: 100%; height: 20px; padding: 0 4px; border: 0; border-radius: var(--radius-control); background-color: var(--surface-4); color: var(--text); font-size: var(--font-small); text-align: center; transition: background-color var(--mx-ease); }
+.mx-db:hover { background-color: var(--raised-1); }
+.mx-db:focus { outline: 1px solid var(--cyan); background-color: var(--ground); }
+
+/* ---- Full console: strips side by side, scrolling sideways when many. */
+.mx-full { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; height: 100%; min-height: 0; }
+.mx-strips { display: flex; gap: 4px; min-height: 0; overflow-x: auto; overflow-y: auto; padding: 4px; border-radius: var(--radius-button); background-color: var(--surface-2); box-shadow: var(--shadow-inset-soft); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.mx-strip { flex: 1 1 148px; min-width: 140px; max-width: 170px; display: grid; grid-template-rows: auto auto auto minmax(40px, 1fr) auto auto; gap: 6px; padding: 6px; border-radius: var(--radius-control); --dither-tone: var(--mx-k); background-color: var(--surface-6); box-shadow: var(--shadow-hair-soft); min-height: min-content; transition: filter var(--mx-ease); }
+.mx-full .mx-strip:hover { filter: brightness(1.06); }
+.mx-strip-head { display: flex; align-items: center; gap: 4px; min-width: 0; height: 28px; }
+.mx-strip-head .mx-name-text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 13px; }
+.mx-strip-head .mx-name { flex: 1 1 auto; }
+.mx-strip.is-muted .mx-name-text { color: var(--muted); }
+.mx-name { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.mx-name-text { min-width: 0; color: var(--text); font-size: var(--font-small); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-pan { display: flex; align-items: center; justify-content: center; gap: 6px; height: 26px; }
+.mx-pan-value { width: 30px; font-size: var(--font-small); color: var(--muted); text-align: left; }
+.mx-db-row { display: grid; grid-template-columns: minmax(0, 1fr) 22px 22px; gap: 4px; align-items: center; height: 22px; }
+.mx-db-row .mx-db { height: 22px; }
+.mx-db-row .mx-tog { width: 22px; height: 22px; }
+.mx-pan-spacer { height: 26px; }
+.mx-travel { display: flex; justify-content: center; gap: 4px; min-height: 0; }
+.mx-meter-col { display: flex; flex-direction: column; gap: 3px; width: 13px; flex: none; }
+.mx-meter-col.wide { width: 24px; }
+.mx-meter { flex: 1 1 auto; min-height: 0; width: 100%; height: auto; }
+.mx-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.mx-buttons .mx-tog { width: 100%; height: 24px; padding: 0 9px; gap: 5px; }
+.mx-buttons-spacer { height: 24px; }
+.mx-master { flex: none; width: 96px; min-width: 96px; --dither-tone: var(--text); margin-left: 4px; background-color: var(--surface-9); }
+.mx-master .mx-name { justify-content: center; }
+.mx-master-foot { font-size: var(--font-micro); color: var(--muted); text-align: center; height: 22px; line-height: 22px; }
+
+/* ---- Compact: one row per source. */
+.mx-compact { display: grid; gap: 6px; }
+.mx-compact .mx-head .dock-label { margin: 0; }
+.mx-list { display: grid; gap: 6px; }
+.mx-row { display: grid; gap: 5px; padding: 6px 7px 7px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--mx-k) 5%, var(--surface-7)); box-shadow: var(--shadow-hair-soft); }
+.mx-row-top { display: flex; align-items: center; gap: 4px; min-width: 0; height: 22px; }
+.mx-row .mx-name { flex: 1 1 auto; }
+.mx-row .mx-db { width: 48px; flex: none; }
+.mx-row .mx-tog.labelled { width: 50px; }
+.mx-row.is-muted .mx-name-text { color: var(--muted); }
+.mx-badge { flex: none; padding: 1px 4px; border-radius: var(--radius-chip); background-color: rgb(65 214 224 / 0.16); color: var(--cyan); font-size: var(--font-micro); font-weight: 700; }
+.mx-meter-line { display: flex; align-items: center; gap: 4px; height: 7px; }
+.mx-meter.h { height: 7px; flex: 1 1 auto; width: auto; }
+.mx-meter-line .mx-clip { width: 7px; height: 7px; }
+
+/* ---- The menus of the mixer. Groups part by space, not by lines. */
+.mx-menu { position: fixed; z-index: 60; min-width: 220px; max-width: 340px; max-height: min(70vh, 520px); overflow-y: auto; padding: 4px; border-radius: var(--radius-button); background: var(--surface-12); box-shadow: var(--shadow-pop-wide); font-size: var(--font-body); }
+.mx-menu-head { padding: 7px 8px 2px; color: var(--muted); font-size: var(--font-small); font-weight: 700; }
+.mx-menu-note { padding: 0 8px 3px; color: var(--muted); font-size: var(--font-small); }
+.mx-menu-sep { height: 8px; }
+.mx-menu-item { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; padding: 0 8px; border-radius: var(--radius-control); color: var(--text); transition: background-color var(--mx-ease); }
+.mx-menu-item:hover, .mx-menu-item:focus-visible { background-color: var(--row); outline: 0; }
+.mx-menu-item:disabled { color: var(--disabled); cursor: default; background-color: transparent; }
+.mx-menu-label { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-menu-hint { flex: none; max-width: 45%; color: var(--muted); font-size: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* dither.css comes last and sets its own --dither-base; these keep the dots
+   fading into the surface each control really has. */
+.mx .mx-knob.dither { --dither-base: var(--surface-12); }
+.mx .mx-strip.dither { --dither-base: var(--surface-6); }
+.mx .mx-master.dither { --dither-base: var(--surface-12); }
+.mx .mx-tog.dither[aria-pressed="true"] { --dither-base: color-mix(in srgb, var(--dither-tone) 20%, var(--surface-9)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mx * { transition: none !important; }
+}
+
+/* ---- One source alone (sourceStrip): the strip fills the height it gets. */
+.mx-single { height: 100%; min-height: 0; display: flex; }
+.mx-single .mx-strips { flex: 1 1 auto; height: 100%; overflow: visible; padding: 0; background: none; box-shadow: none; }
+.mx-single .mx-strip { height: 100%; }
+
+/* ---- Inserts: the effects of a source, under its name, as a console's
+   insert slots. Two rows show (the last is "+ Insert"); more scroll. Each row is a power switch and
+   the name, which opens the settings. */
+.mx-inserts, .mx-inserts-spacer { height: 42px; }
+.mx-inserts { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; padding: 2px; border-radius: var(--radius-control); background-color: var(--sunk-4); box-shadow: var(--shadow-inset-soft); }
+.mx-insert { display: flex; align-items: center; gap: 3px; flex: none; height: 18px; min-width: 0; }
+.mx-insert .mx-tog.power { width: 18px; height: 18px; }
+.mx-insert .mx-tog.power { --dither-tone: var(--green); }
+.mx-insert-name { flex: 1 1 auto; min-width: 0; height: 18px; padding: 0 6px; border-radius: var(--radius-chip); background-color: var(--raised-1); color: var(--text); font-size: var(--font-tiny); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background-color var(--mx-ease), color var(--mx-ease); }
+.mx-insert-name:hover, .mx-insert-name[aria-expanded="true"] { background-color: var(--raised-8); }
+.mx-insert.off .mx-insert-name { color: var(--muted); font-style: italic; background-color: var(--surface-9); }
+.mx-insert-add { display: inline-flex; align-items: center; justify-content: center; gap: 3px; flex: none; height: 18px; border-radius: var(--radius-chip); color: var(--muted); font-size: var(--font-tiny); transition: background-color var(--mx-ease), color var(--mx-ease); }
+.mx-insert-add .mx-ic { width: 11px; height: 11px; }
+.mx-insert-add:hover, .mx-insert-add[aria-expanded="true"] { background-color: var(--raised-1); color: var(--text); }
+
+/* The settings of one insert: a small floating panel. */
+.mx-insert-pop { --mx-ease: var(--ease-slow); --mx-k: var(--cyan); position: fixed; z-index: 58; width: 320px; max-height: min(70vh, 520px); display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; padding: 8px 10px 10px; border-radius: var(--radius-field); background-color: var(--surface-12); box-shadow: var(--shadow-pop); font-size: var(--font-body); }
+.mx-insert-pop-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mx-insert-pop-title { flex: 1 1 auto; min-width: 0; display: grid; }
+.mx-insert-pop-title strong { font-size: var(--font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-insert-pop-title span { color: var(--muted); font-size: var(--font-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-insert-pop .mx-tog.power { --dither-tone: var(--green); }
+.mx-insert-params { display: grid; gap: 8px; min-height: 0; overflow-y: auto; padding-right: 2px; }
+.mx-insert-none { color: var(--muted); font-size: var(--font-small); }
+/* The effect dialogs' controls, fitted to the narrow popover. */
+.mx-insert-pop .aw-param { gap: 6px; }
+.mx-insert-pop .aw-param.kind-number { grid-template-columns: 10ch minmax(0, 1fr) 7ch 3ch; }
+.mx-insert-pop .aw-param.kind-choice, .mx-insert-pop .aw-param.kind-text, .mx-insert-pop .aw-param.kind-boolean { grid-template-columns: 10ch minmax(0, 1fr); }
+.mx-insert-pop .aw-param-label { font-size: var(--font-small); }
+.mx-insert-pop .aw-field { min-width: 0; font-size: var(--font-small); }
+.mx-insert-pop .aw-unit { font-size: var(--font-micro); }
+
+/* Remove sits in the top right corner of a strip, quiet until hovered. */
+.mx-strip-head { position: relative; padding-right: 22px; }
+.mx-strip-head .mx-strip-x { position: absolute; top: 0; right: 0; width: 20px; height: 20px; opacity: 0.55; transition: opacity var(--ease-slow), background-color var(--ease-slow); }
+.mx-strip:hover .mx-strip-x, .mx-strip-x:focus-visible { opacity: 1; }
+/* Typing an exact pan value. */
+.mx-pan-entry { height: 22px; padding: 0 6px; font: inherit; font-size: var(--font-small); text-align: center; color: var(--text); background: var(--raised-3); border: 1px solid var(--cyan); border-radius: var(--radius-control); outline: none; box-shadow: var(--shadow-pop); }

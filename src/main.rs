@@ -106,6 +106,7 @@ fn main() -> Result<()> {
         commands: command_receiver,
         stop: Arc::clone(&stop),
         paused: Arc::clone(&paused),
+        device: None,
     };
     let worker = thread::Builder::new()
         .name("record-audio".to_owned())
@@ -330,6 +331,7 @@ fn run_video(cli: Cli, _launched_at: Instant) -> Result<()> {
         fit: fit_mode,
         canvas_width,
         canvas_height,
+        screen: None,
         video_bitrate: video_bitrate * 1_000_000,
         audio_bitrate: audio_bitrate * 1_000,
         fps: fps.clamp(1, 60),
@@ -338,6 +340,13 @@ fn run_video(cli: Cli, _launched_at: Instant) -> Result<()> {
         replace: force,
         stop: Arc::clone(&stop),
         paused: Arc::clone(&paused),
+        overlay: None,
+        patches: None,
+        capture_cursor: true,
+        windows: Vec::new(),
+        window_geometry: false,
+        hidden_windows: Vec::new(),
+        scenes: None,
     };
     let worker = thread::Builder::new()
         .name("record-video".to_owned())
@@ -475,6 +484,8 @@ fn run_screenshot(cli: Cli) -> Result<()> {
             save: AtomicBool::new(saved.save),
             upload: AtomicBool::new(uploader.is_some() && (upload_requested || saved.upload)),
             uploader: Mutex::new(uploader),
+            hotkeys: Mutex::new(saved.hotkeys),
+            countdown_seconds: std::sync::atomic::AtomicU32::new(saved.countdown_seconds),
         });
         if env::var_os(TRAY_CHILD).is_some() {
             if !tray_is_running() {
@@ -628,7 +639,7 @@ fn run_video_headless(
                 }
                 VideoEvent::Notice(message) => eprintln!("  {message}"),
                 VideoEvent::Finalizing => eprint!("  Finalizing MP4..."),
-                VideoEvent::Saved(_) => {}
+                VideoEvent::Saved(_) | VideoEvent::Levels { .. } => {}
             }
         }
         if stop.load(Ordering::Relaxed) {
