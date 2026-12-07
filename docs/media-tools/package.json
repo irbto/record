@@ -1,0 +1,26 @@
+{
+  "name": "record-media-tools",
+  "private": true,
+  "type": "module",
+  "description": "Screenshots, cursor-driven clips and the Remotion tour for the README. Needs the desktop UI in demo mode at http://localhost:4392 and ffmpeg.",
+  "scripts": {
+    "fetch": "node fetch.mjs",
+    "capture": "node capture.mjs",
+    "shots": "node capture.mjs shots",
+    "clips": "node capture.mjs clips",
+    "cut": "node cut.mjs",
+    "studio": "remotion studio remotion/index.ts",
+    "render": "remotion render remotion/index.ts Tour ../media/record-tour.mp4 --codec h264 --crf 27",
+    "render:teaser": "remotion render remotion/index.ts Teaser out/teaser.mp4 --codec h264 --crf 18 --scale 0.75",
+    "teaser": "ffmpeg -y -v error -i out/teaser.mp4 -vf fps=12,scale=720:-1:flags=lanczos -c:v libwebp_anim -lossless 0 -q:v 55 -compression_level 6 -loop 0 ../media/teaser.webp",
+    "all": "npm run capture && npm run cut && npm run render && npm run render:teaser && npm run teaser"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.549",
+    "@remotion/media-utils": "^4.0.549",
+    "playwright": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.549"
+  }
+}
