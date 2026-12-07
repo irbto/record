@@ -78,17 +78,9 @@ Release profile, `x86_64-pc-windows-gnu`, 2026-11-16. `record.exe` needs no othe
 
 The [benchmark notes](benchmarks/README.md) define each metric.
 
-## Screens
+## Terminal
 
-| System audio | Video editor |
-|---|---|
-| ![Recording system audio: left and right scopes, spectrum, levels, and a named clip](assets/desktop-audio.png) | ![The video editor: range on the timeline, fades, and crop](assets/desktop-editor.png) |
-
-| Screenshot | Terminal |
-|---|---|
-| ![The screenshot screen: capture modes, after-capture switches, preview, and history](assets/desktop-screenshot.png) | ![record in Windows Terminal with live stereo waveforms, level meters, and a spectrum](assets/record-tui.png) |
-
-The desktop pictures show the interface with its built-in demo signal.
+![record in Windows Terminal with live stereo waveforms, level meters, and a spectrum](assets/record-tui.png)
 
 ## Install
 
@@ -138,8 +130,6 @@ The clips and pictures use these files from Wikimedia Commons in the demo:
 |---|---|---|
 | [Geese-1280669, Dingle Peninsula](https://commons.wikimedia.org/wiki/File:Geese-1280669,_Dingle_Peninsula,_Co._Kerry,_Ireland.webm) | Maoileann | CC BY-SA 4.0 |
 | [Video of Sandhill Cranes Feeding](https://commons.wikimedia.org/wiki/File:Video_of_Sandhill_Cranes_Feeding_(6861065102).webm) | USFWS Mountain Prairie | Public domain |
-| [#TravelTuesday with My Public Lands](https://commons.wikimedia.org/wiki/File:-TravelTuesday_with_My_Public_Lands_(23825649569).webm) | Bureau of Land Management | Public domain |
-| [Gymnopedie No. 1](https://commons.wikimedia.org/wiki/File:Gymnopedie_No._1..ogg) | Teknopazzo | CC0 |
 | [Example.ogg](https://commons.wikimedia.org/wiki/File:Example.ogg) | JesseW | CC BY-SA 3.0 |
 | [Sunflower from Silesia2](https://commons.wikimedia.org/wiki/File:Sunflower_from_Silesia2.jpg) | Pudelek (edit by Yzmo) | CC BY-SA 3.0 |
 | [Moon Earth Comparison](https://commons.wikimedia.org/wiki/File:Moon_Earth_Comparison.png) | NASA | Public domain |
