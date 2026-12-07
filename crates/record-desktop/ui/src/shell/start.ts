@@ -27,6 +27,7 @@ import { $, app, bridge, elapsed, fail, h, levels, say, tape } from "./shared";
 import { setupTips } from "./tips";
 import { active, startRecording, stopRecording, togglePause } from "./transport";
 import { pickRegion, pollPicture, setupPictureTabs } from "./video";
+import { startupMark } from "../startup-trace";
 
 export async function start(): Promise<void> {
   setupNav({
@@ -236,6 +237,7 @@ export async function start(): Promise<void> {
     });
   });
 
+  startupMark("shell");
   try {
     app.ui = readUi(await bridge.uiSettings());
   } catch (error) {

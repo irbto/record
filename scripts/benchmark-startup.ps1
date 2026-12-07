@@ -12,7 +12,9 @@ $binary = Join-Path $repositoryRoot "target\release\record.exe"
 $probeRoot = Join-Path ([IO.Path]::GetTempPath()) "record-startup-$([guid]::NewGuid().ToString('N'))"
 
 if (-not $NoBuild) {
-    & cargo build --release --locked
+    $ErrorActionPreference = "Continue"
+    & cargo build --release --locked -p record-tui 2>&1 | Out-Host
+    $ErrorActionPreference = "Stop"
     if ($LASTEXITCODE -ne 0) { throw "Release build failed." }
 }
 if (-not (Test-Path -LiteralPath $binary)) {
@@ -27,6 +29,9 @@ function Get-Median([double[]] $Values) {
 }
 
 function Invoke-VideoProbe {
+    # Windows PowerShell 5.1 turns native stderr into errors that stop the
+    # script under "Stop"; the exit code is checked instead.
+    $ErrorActionPreference = "Continue"
     Push-Location -LiteralPath $probeRoot
     try {
         $text = (& $binary video --no-tui -d 0.1 -f -o probe-video.mp4 2>&1 | Out-String)
@@ -42,6 +47,7 @@ function Invoke-VideoProbe {
 }
 
 function Invoke-CaptureProbe {
+    $ErrorActionPreference = "Continue"
     $previousProbe = $env:RECORD_INTERNAL_STARTUP_PROBE
     $env:RECORD_INTERNAL_STARTUP_PROBE = "1"
     Push-Location -LiteralPath $probeRoot

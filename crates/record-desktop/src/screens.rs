@@ -182,6 +182,7 @@ pub fn open_screen_window(
         .decorations(false)
         .theme(Some(Theme::Dark))
         .background_color(Color(12, 12, 12, 255))
+        .additional_browser_args(crate::WINDOW_BROWSER_ARGS)
         .visible(true)
         .focused(true)
         .build()
