@@ -103,9 +103,9 @@ export const ed = {
   /** The property that the keyframe keys act on and the timeline shows. */
   keyed: "opacity" as import("./vkeys").Channel,
   /** A change at the playhead writes a keyframe even where the property has none. */
-  autoKey: false,
+  autoKey: true,
   /** The control drawn on the viewer for the selected clip. */
-  overlay: "transform" as "transform" | "crop" | "off",
+  overlay: "transform" as "transform" | "3d" | "crop" | "off",
 };
 
 // ---- Drawing on demand. ----

@@ -8,7 +8,7 @@
 /// Mixing several sources with live levels, meters, and own tracks.
 pub mod mixer;
 #[cfg(windows)]
-mod sources;
+pub(crate) mod sources;
 #[cfg(windows)]
 pub(crate) mod windows;
 

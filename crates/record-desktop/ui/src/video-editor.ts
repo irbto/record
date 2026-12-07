@@ -8,10 +8,10 @@
 // autosave), the menus of the title bar, the keys, the takes of the
 // recorder, and the export.
 
+import { confirmDialog } from "./confirm";
 import { comboOf, commandFor, keysOf, type Command } from "./keys";
 import type { MenuEntry } from "./menu";
 import type { MediaItem, VideoProject } from "./types";
-import type { StepScope } from "./vmodel";
 import { onExportEdit, openExport } from "./vexport";
 import { clipEnd, clipFrames, clipOf, clipsOfMedia, findClip, newProject, newTrack, place, timelineEnd } from "./vmodel";
 import {
@@ -51,7 +51,8 @@ import { clipEditorOpen, openClipEditor, setupClipEditor } from "./vclipeditor";
 import { addFolder, importedCount, importFiles, importPaths, pickedItem, recordingsChanged, refreshPool, setQuery, setupPool, showBin } from "./vpool";
 import { jumpKey, setupInspector, toggleKey } from "./vinspector";
 import { canEdit, instance, onConflict, overrideStale } from "./vstate";
-import { adopt, baseName, commit, dirty, dirtyAll, ed, jumpHistory, lastProject, onPaint, probe, redo, refreshRecent, save, undo, type VHost } from "./vstate";
+import { paintHistory } from "./vhistory";
+import { adopt, baseName, commit, dirty, dirtyAll, ed, lastProject, onPaint, probe, redo, refreshRecent, save, undo, type VHost } from "./vstate";
 import { barActions, buildBar, dragging, followTake, matchFrame, setTool, setupTimeline } from "./vtimeline";
 import { buildModeSwitch, buildTransport, clearViewerMarks, goToEnd, goToStart, mark, openSource, playForward, playReverse, setShuttle, setViewer, setupViewer, step, stopShuttle, togglePlay } from "./vviewer";
 
@@ -529,107 +530,6 @@ function onKey(event: KeyboardEvent): void {
 
 // ---- Drawing. ----
 
-/** The folders of the History the user closed, and those opened by hand, by "kind:id". */
-const historyFolds = { closed: new Set<string>(), opened: new Set<string>() };
-
-/** The name of a folder: the clip or track as it is named now, or as it was when it went away. */
-function folderLabel(scope: StepScope): string {
-  if (scope.kind === "track") return ed.project.tracks.find((track) => track.id === scope.id)?.name ?? `${scope.label} (deleted)`;
-  const found = findClip(ed.project, scope.id);
-  if (!found) return `${scope.label} (deleted)`;
-  return `${found.track.name} · ${ed.media.get(found.clip.source)?.name ?? baseName(found.clip.source)}`;
-}
-
-/**
- * The History, as an image editor files it: steps that changed one clip go in
- * that clip's folder, steps of one track in the track's folder, and the rest
- * stay at the top. A folder sits where its first step was taken. Undo stays
- * one line through all of them; a click on any step goes there.
- */
-function paintHistory(): void {
-  const holder = document.getElementById("v-history");
-  if (!holder) return;
-  const { h } = ed.host;
-  const list = h("div", { className: "vh-list scroll", role: "list" });
-  const at = ed.history.at;
-  const step = (index: number, name: string, nested: boolean) => {
-    const item = h(
-      "button",
-      { type: "button", className: `vh-step${nested ? " nested" : ""}${index === at ? " on" : ""}${index > at ? " future" : ""}`, title: index === at ? "The project is here" : index > at ? "Redo to this step" : "Go back to this step" },
-      h("span", { className: "vh-n", textContent: String(index) }),
-      h("span", { className: "vh-name", textContent: name }),
-    );
-    item.setAttribute("role", "listitem");
-    if (index === at) item.setAttribute("aria-current", "step");
-    item.addEventListener("click", () => jumpHistory(index));
-    return item;
-  };
-  // Folders in the order of their first steps, each with its steps.
-  const folders = new Map<string, { scope: StepScope; steps: number[]; element: HTMLElement | null }>();
-  const order: ({ kind: "step"; index: number } | { kind: "folder"; key: string })[] = [];
-  ed.history.steps.forEach((one, index) => {
-    if (!one.scope) {
-      order.push({ kind: "step", index });
-      return;
-    }
-    const key = `${one.scope.kind}:${one.scope.id}`;
-    let folder = folders.get(key);
-    if (!folder) {
-      folder = { scope: one.scope, steps: [], element: null };
-      folders.set(key, folder);
-      order.push({ kind: "folder", key });
-    }
-    folder.steps.push(index);
-  });
-  for (const entry of order) {
-    if (entry.kind === "step") {
-      list.append(step(entry.index, ed.history.steps[entry.index]!.name, false));
-      continue;
-    }
-    const folder = folders.get(entry.key)!;
-    const holds = folder.steps.includes(at);
-    // A folder opens by itself while it holds the current step, unless closed by hand.
-    const open = historyFolds.opened.has(entry.key) || (holds && !historyFolds.closed.has(entry.key));
-    const caret = h("span", { className: "vh-caret" });
-    caret.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>';
-    const icon = h("span", { className: `vh-icon ${folder.scope.kind}` });
-    icon.innerHTML = folder.scope.kind === "clip" ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12v8H2zM5 4v8M11 4v8"/></svg>' : '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h12M2 8h12M2 11.5h12"/></svg>';
-    const last = folder.steps[folder.steps.length - 1]!;
-    const head = h(
-      "button",
-      { type: "button", className: `vh-folder${holds ? " holds" : ""}${folder.steps.every((index) => index > at) ? " future" : ""}`, title: `${open ? "Close" : "Open"} · ${folder.steps.length} step${folder.steps.length === 1 ? "" : "s"} · the last one is ${ed.history.steps[last]!.name}` },
-      caret,
-      icon,
-      h("span", { className: "vh-name", textContent: folderLabel(folder.scope) }),
-      h("span", { className: "vh-count", textContent: String(folder.steps.length) }),
-    );
-    head.setAttribute("aria-expanded", String(open));
-    head.addEventListener("click", () => {
-      if (open) {
-        historyFolds.closed.add(entry.key);
-        historyFolds.opened.delete(entry.key);
-      } else {
-        historyFolds.opened.add(entry.key);
-        historyFolds.closed.delete(entry.key);
-      }
-      paintHistory();
-    });
-    const group = h("div", { className: `vh-group${open ? " open" : ""}`, role: "group" }, head);
-    if (open) for (const index of folder.steps) group.append(step(index, ed.history.steps[index]!.name, true));
-    list.append(group);
-  }
-  const head = h(
-    "div",
-    { className: "dock-bar vh-bar" },
-    h("span", { className: "dock-head", textContent: `History · ${ed.history.steps.length}` }),
-    Object.assign(h("button", { type: "button", className: "lbutton", textContent: "Undo", title: `Undo · ${keysOf("undo")}`, disabled: !ed.history.undoName() }), { onclick: undo }),
-    Object.assign(h("button", { type: "button", className: "lbutton", textContent: "Redo", title: `Redo · ${keysOf("redo")}`, disabled: !ed.history.redoName() }), { onclick: redo }),
-  );
-  holder.replaceChildren(head, list);
-  (list.querySelector(".vh-step.on") ?? list.querySelector(".vh-folder.holds"))?.scrollIntoView({ block: "nearest" });
-  const count = document.getElementById("v-history-count");
-  if (count) count.textContent = String(Math.max(0, ed.history.at));
-}
 /** The name of the project, its state and length, in the top bar. */
 export function projectLine(): HTMLElement {
   const { h } = ed.host;
@@ -724,8 +624,6 @@ function paintChrome(): void {
   if (line) fillProjectLine(line);
   const actions = document.getElementById("vactions");
   if (actions) fillProjectActions(actions);
-  const title = document.getElementById("editor-range");
-  if (title) title.textContent = `Timeline · ${ed.project.name}${ed.dirty ? " ●" : ""}`;
 }
 
 /** Draws the editor; the screen calls this on every render. */
@@ -897,30 +795,22 @@ async function reloadProject(): Promise<void> {
 
 /** The file changed in another window while this one has changes too: the user picks. */
 function askConflict(): void {
-  const { h } = ed.host;
-  const button = (label: string, className: string, run: () => void) => {
-    const element = h("button", { type: "button", className: `button ${className}`, textContent: label });
-    element.addEventListener("click", () => {
-      ed.host.closeDialog();
-      run();
-    });
-    return element;
-  };
-  ed.host.openDialog("The project changed elsewhere", (body) => {
-    body.append(
-      h("p", { textContent: `${ed.project.name} was saved by another window after this one opened it.` }),
-      h("p", { className: "hint", textContent: "Load theirs drops the changes made here. Keep mine writes over theirs. Save a copy keeps both." }),
-      h(
-        "div",
-        { className: "buttons" },
-        button("Save mine as a copy", "", () => void save(true)),
-        button("Keep mine", "", () => {
-          overrideStale();
-          void save();
-        }),
-        button("Load theirs", "save", () => void reloadProject()),
-      ),
-    );
+  void confirmDialog({
+    title: "The project changed elsewhere",
+    body: `${ed.project.name} was saved by another window after this one opened it.`,
+    detail: "Load theirs drops the changes made here. Keep mine writes over theirs. Save a copy keeps both.",
+    choices: [
+      { id: "copy", label: "Save mine as a copy" },
+      { id: "mine", label: "Keep mine", tone: "danger" },
+      { id: "theirs", label: "Load theirs", tone: "primary" },
+    ],
+    safe: "copy",
+  }).then((answer) => {
+    if (answer === "copy") void save(true);
+    else if (answer === "mine") {
+      overrideStale();
+      void save();
+    } else if (answer === "theirs") void reloadProject();
   });
 }
 

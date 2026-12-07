@@ -78,7 +78,7 @@ export function geometryOf(item: MediaItem | undefined, project: VideoProject): 
  * Maps a point of the source (source pixels from its top left) to the
  * canvas, through the transform and the 3D turns.
  */
-export function mapPoint(state: ClipState, geo: Geometry, project: VideoProject, box: FrameBox, sx: number, sy: number): { x: number; y: number; z: number } {
+export function mapPoint(state: ClipState, geo: Geometry, project: VideoProject, box: FrameBox, sx: number, sy: number): { x: number; y: number; z: number; w: number } {
   const unit = geo.fit * state.scale;
   const lx = (sx - geo.srcW / 2) * unit;
   const ly = (sy - geo.srcH / 2) * unit;
@@ -86,6 +86,7 @@ export function mapPoint(state: ClipState, geo: Geometry, project: VideoProject,
   let px = lx * Math.cos(turn) - ly * Math.sin(turn);
   let py = lx * Math.sin(turn) + ly * Math.cos(turn);
   let z = 0;
+  let w = 1;
   if (state.rotateX || state.rotateY) {
     const ax = (state.rotateX * Math.PI) / 180;
     const ay = (state.rotateY * Math.PI) / 180;
@@ -96,13 +97,15 @@ export function mapPoint(state: ClipState, geo: Geometry, project: VideoProject,
     const x2 = px * Math.cos(ay) - z1 * Math.sin(ay);
     z = px * Math.sin(ay) + z1 * Math.cos(ay);
     const distance = state.perspective * project.width;
-    const seen = distance / Math.max(distance * 0.05, distance + z);
+    // w: the depth the camera sees, 1 at the frame; at or below 0 the point is behind it.
+    w = (distance + z) / distance;
+    const seen = distance / Math.max(distance * 0.02, distance + z);
     px = x2 * seen;
     py = y1 * seen;
   }
   const cx = project.width / 2 + state.x * project.width;
   const cy = project.height / 2 + state.y * project.height;
-  return { x: box.x + (cx + px) * box.k, y: box.y + (cy + py) * box.k, z };
+  return { x: box.x + (cx + px) * box.k, y: box.y + (cy + py) * box.k, z, w };
 }
 
 // ---- Masks. ----
@@ -260,13 +263,15 @@ export function drawClipPicture(
   g.restore();
 }
 
-const CELLS = 12;
+const CELLS = 16;
+/** Cells with a corner this near (or behind) the camera are left out: the near plane. */
+const NEAR = 0.03;
 
 /** Draws the part (x, y, w, h) of an image (in source pixels) through a mapping, as textured triangles. */
-function drawWarped(g: CanvasRenderingContext2D, image: CanvasImageSource, per: number, map: (sx: number, sy: number) => { x: number; y: number }, x: number, y: number, w: number, h: number): void {
-  const grid: { x: number; y: number }[][] = [];
+function drawWarped(g: CanvasRenderingContext2D, image: CanvasImageSource, per: number, map: (sx: number, sy: number) => { x: number; y: number; w: number }, x: number, y: number, w: number, h: number): void {
+  const grid: { x: number; y: number; w: number }[][] = [];
   for (let row = 0; row <= CELLS; row++) {
-    const line: { x: number; y: number }[] = [];
+    const line: { x: number; y: number; w: number }[] = [];
     for (let column = 0; column <= CELLS; column++) line.push(map(x + (w * column) / CELLS, y + (h * row) / CELLS));
     grid.push(line);
   }
@@ -280,6 +285,8 @@ function drawWarped(g: CanvasRenderingContext2D, image: CanvasImageSource, per: 
       const b = grid[row]![column + 1]!;
       const c = grid[row + 1]![column + 1]!;
       const d = grid[row + 1]![column]!;
+      // Past the near plane: no cell, so nothing explodes; the back face draws mirrored by itself.
+      if (a.w <= NEAR || b.w <= NEAR || c.w <= NEAR || d.w <= NEAR) continue;
       triangle(g, image, [u0, v0, u1, v0, u1, v1], [a, b, c], [u0, v0, u1 - u0, v1 - v0]);
       triangle(g, image, [u0, v0, u1, v1, u0, v1], [a, c, d], [u0, v0, u1 - u0, v1 - v0]);
     }

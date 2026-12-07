@@ -3,10 +3,12 @@
 
 import { demoAudioDocBridge, openAudioEditor } from "./audio-editor";
 import { demoMedia } from "./demo-media";
+import { demoSplit } from "./demo-split";
+import { demoDesktopPicture } from "./demo-windows";
 import { demoMixer } from "./mixer-demo";
 import { standInDesktop, standInSample } from "./draw";
 import { comboOf } from "./keys";
-import type { Bridge, CaptureKind, Events, FileEntry, HotkeyId, HotkeyInfo, Mode, Recorder, Region, Snapshot, VideoInfo } from "./types";
+import type { Bridge, CaptureKind, Events, FileEntry, HotkeyId, HotkeyInfo, Mode, Recorder, Region, ScenePayload, Snapshot, VideoInfo } from "./types";
 
 declare global {
   interface Window {
@@ -67,6 +69,29 @@ interface Session {
 const overlayStats = { scene: null as { png: number; bitrate: number; dynamic: number } | null, patches: 0, bytes: 0, last: null as Record<string, number> | null };
 (window as unknown as { recordOverlay: typeof overlayStats }).recordOverlay = overlayStats;
 
+/** Scene switches the demo recorder got, and its scene hotkeys; `window.recordScenes` shows them. */
+const sceneStats = {
+  switches: [] as { at: number; name: string; transition: string; durationMs: number; live: boolean; path?: string; latencyMs?: number }[],
+  keys: [] as { id: string; keys: string }[],
+  /** The scenes the demo recorder holds ready, as the desktop program's cache. */
+  cache: new Map<string, { name: string; hash: string; bytes: number; transition: string; durationMs: number }>(),
+  order: [] as string[],
+  current: "",
+  misses: 0,
+};
+(window as unknown as { recordScenes: typeof sceneStats }).recordScenes = sceneStats;
+/** The memory the ready pictures may take, as in the desktop program. */
+const sceneBudget = 512 * 1024 * 1024;
+
+/** The scene a hotkey means: an id, or `next` / `previous` round the strip. */
+function resolveScene(key: string): string | null {
+  const { order, current } = sceneStats;
+  if (key !== "next" && key !== "previous") return order.includes(key) ? key : null;
+  if (!order.length) return null;
+  const at = Math.max(0, order.indexOf(current));
+  return order[(at + (key === "next" ? 1 : -1) + order.length) % order.length] ?? null;
+}
+
 export function demoBridge(): Bridge {
   const handlers: { [K in keyof Events]?: ((payload: Events[K]) => void)[] } = {};
   const emit = <K extends keyof Events>(event: K, payload: Events[K]) => {
@@ -80,6 +105,25 @@ export function demoBridge(): Bridge {
   });
   // The audio mixer: fake programs, the stored mix, meters, own tracks.
   const mixer = demoMixer(emit);
+  // Scene hotkeys: the page stands in for the whole desktop, so a key
+  // pressed anywhere in it counts, before any other handler.
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if ((event.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable], #dialog")) return;
+      const keys = comboOf(event);
+      const hit = keys ? sceneStats.keys.find((one) => one.keys.toLowerCase() === keys.toLowerCase()) : undefined;
+      if (!hit) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // As the desktop program does: a ready scene switches in the recorder
+      // here, without the interface; the interface follows the event.
+      const target = running.video?.started ? resolveScene(hit.id) : null;
+      if (target && recorderSwitch(target, null, event.timeStamp, "hotkey")) emit("scene-switched", { id: target });
+      else emit("scene-hotkey", hit.id);
+    },
+    true,
+  );
 
   const state: Snapshot = {
     copy: true,
@@ -139,6 +183,26 @@ export function demoBridge(): Bridge {
   /** Screenshots that the image editor saved in this session. */
   const editedPictures = new Map<string, Blob>();
   const running: Partial<Record<Recorder, Session>> = {};
+  /** The demo recorder's frame clock: 60 a second from the take's start. */
+  const frameMs = 1000 / 60;
+  /** Notes a switch as the recorder takes it, at its next frame after `asked`. */
+  const pushSwitch = (name: string, transition: string, durationMs: number, asked: number, path: string) => {
+    const session = running.video;
+    const since = session?.since ?? asked;
+    const applied = since + Math.ceil((asked - since) / frameMs) * frameMs;
+    const at = session ? Math.max(0, (applied - session.since - session.pausedFor) / 1000) : 0;
+    const latencyMs = Math.round((applied - asked) * 10) / 10;
+    sceneStats.switches.push({ at: Math.round(at * 1000) / 1000, name, transition, durationMs: transition === "cut" ? 0 : durationMs, live: true, path, latencyMs });
+    console.debug(`scenes (demo recorder): ${name} via ${path}, applied ${latencyMs} ms after the request`);
+  };
+  /** A switch to a ready scene, as the desktop program's cache does it; false on a miss. */
+  const recorderSwitch = (id: string, scene: ScenePayload | null, asked: number, path: string): boolean => {
+    const held = sceneStats.cache.get(id);
+    if (!held) return false;
+    sceneStats.current = id;
+    pushSwitch(held.name, scene?.transition ?? held.transition, scene?.durationMs ?? held.durationMs, asked, path);
+    return true;
+  };
   let uiSettings = "{}";
   let signal = 21.4;
   let autoTimer = 0;
@@ -148,6 +212,7 @@ export function demoBridge(): Bridge {
   let editing: VideoInfo | null = null;
   /** The length of each video take of this run. */
   const takeSeconds = new Map<string, number>();
+  const split = demoSplit(() => mixer.bridge.audioApps(), (path) => takeSeconds.get(path) ?? 20);
   const monitors = [
     { index: 0, width: 2560, height: 1440, primary: false, left: -2560, top: 0 },
     { index: 1, width: 1920, height: 1080, primary: true, left: 0, top: 0 },
@@ -188,7 +253,7 @@ export function demoBridge(): Bridge {
   const snapshot = async () => structuredClone({ ...state, running: (["audio", "video"] as const).filter((mode) => running[mode]?.started) });
 
   /** Starts one recording, as a command or a hotkey does. */
-  const begin = (mode: Recorder, monitor = 1, fps = 60, region: Region | null = null): string => {
+  const begin = (mode: Recorder, monitor = 1, fps = 60, region: Region | null = null, canvas: { width: number; height: number } | null = null): string => {
     if (running[mode]) throw mode === "audio" ? "An audio recording runs already" : "A video recording runs already";
     const name = mode === "audio" ? `recording-${stamp()}` : `recording-${stamp()}.mp4`;
     const session: Session = { mode, name, path: `${folders[mode]}\\${name}`, timer: 0, wait: 0, frames: 0, paused: false, started: false, parts: 0, written: [], since: 0, pausedAt: 0, pausedFor: 0 };
@@ -202,7 +267,7 @@ export function demoBridge(): Bridge {
       mixer.recording(mode === "audio" ? "audio" : "video", true);
       const screen = region ?? monitors.find((one) => one.index === monitor) ?? monitors[1]!;
       if (mode === "audio") emit("sound", { kind: "started", sampleRate: 48000, bitrate: 320000 });
-      else emit("video", { kind: "started", width: screen.width, height: screen.height, fps });
+      else emit("video", { kind: "started", width: canvas?.width ?? screen.width, height: canvas?.height ?? screen.height, fps });
       session.timer = window.setInterval(() => {
         if (session.paused) return;
         if (mode !== "audio") return;
@@ -369,9 +434,6 @@ export function demoBridge(): Bridge {
       tabs?.postMessage({ event: "projectSaved", payload: saved });
     },
     // Versions: placeholders; the demo audio engine below replaces them when it has its own.
-    async audioDocDropStep() {
-      throw "Deleting a step runs in the desktop app";
-    },
     async audioDocVersions() {
       return [];
     },
@@ -397,7 +459,9 @@ export function demoBridge(): Bridge {
     ...mixer.bridge,
     // The video project: fake folders, drawn pictures and sound shapes, and
     // projects in the storage of the browser. Export needs the desktop program.
-    ...demoMedia({ folder: folders.video, files: () => files.video, seconds: (path) => takeSeconds.get(path) }),
+    ...demoMedia({ folder: folders.video, files: () => files.video, seconds: (path) => takeSeconds.get(path), isSplit: split.isSplit, side: split.side }),
+    // Split out: fake windows, and the layers and tracks of split takes.
+    ...split.bridge,
     async audioDevices() {
       return [
         { id: "out:speakers", name: "Speakers (what plays)", kind: "output", isDefault: true, channels: 2, sampleRate: 48000 },
@@ -483,7 +547,9 @@ export function demoBridge(): Bridge {
     async startRecording(mode, options = {}) {
       const region = options.region ?? null;
       if (region && (region.width < 32 || region.height < 32)) throw "the region is smaller than 32 x 32";
-      return begin(mode, options.monitor, options.fps, region);
+      const path = begin(mode, options.monitor, options.fps, region, options.canvas ?? null);
+      if (mode === "video") split.remember(path, options.split);
+      return path;
     },
     async stopRecording(mode) {
       end(mode, false);
@@ -552,6 +618,8 @@ export function demoBridge(): Bridge {
     },
     async monitorPreview(box) {
       // The stand-in desktop moves on its own clock, as a real one does.
+      // The primary display shows the mock programs, the same windows the split-out panes list.
+      if (box.left < 0) return demoDesktopPicture(box, performance.now() / 1000);
       return picture(box.width / box.height, performance.now() / 1000 + box.left / 64);
     },
     async files(mode) {
@@ -567,6 +635,57 @@ export function demoBridge(): Bridge {
       overlayStats.scene = { png: png?.length ?? 0, bitrate, dynamic };
       overlayStats.patches = 0;
       overlayStats.bytes = 0;
+    },
+    async switchVideoScene(scene) {
+      const asked = performance.now();
+      const session = running.video;
+      const live = Boolean(session?.started);
+      if (!scene.name.trim()) throw "A scene name is 1 to 80 characters";
+      if (scene.durationMs > 5000) throw "A transition is at most 5000 ms";
+      if (!live) {
+        sceneStats.switches.push({ at: 0, name: scene.name, transition: scene.transition, durationMs: scene.transition === "cut" ? 0 : scene.durationMs, live });
+        return "idle";
+      }
+      if (scene.id && recorderSwitch(scene.id, scene, asked, "cached")) return "cached";
+      if (scene.id && !sceneStats.cache.has(scene.id)) sceneStats.misses++;
+      if (scene.cachedOnly) return "miss";
+      if (scene.id) sceneStats.current = scene.id;
+      pushSwitch(scene.name, scene.transition, scene.durationMs, asked, "sent");
+      return "sent";
+    },
+    async cacheVideoScene(id, hash, png, dynamic, layout) {
+      if (!running.video?.started) return "idle";
+      const held = sceneStats.cache.get(id);
+      if (held?.hash === hash) return "same";
+      // The picture is held at its PNG size, as RGBA.
+      const side = (at: number) => (png && png.length >= at + 4 ? ((png[at]! << 24) | (png[at + 1]! << 16) | (png[at + 2]! << 8) | png[at + 3]!) >>> 0 : 0);
+      const bytes = side(16) * side(20) * 4;
+      const others = [...sceneStats.cache.entries()].reduce((sum, [key, one]) => sum + (key === id ? 0 : one.bytes), 0);
+      void dynamic;
+      if (others + bytes > sceneBudget) {
+        sceneStats.cache.delete(id);
+        console.warn(`scenes: the ready pictures would pass ${sceneBudget / 1048576} MB; ${layout.name} switches on demand`);
+        return "overBudget";
+      }
+      sceneStats.cache.set(id, { name: layout.name, hash, bytes, transition: layout.transition, durationMs: layout.durationMs });
+      return "kept";
+    },
+    async arrangeVideoScenes(order, current) {
+      if (!running.video?.started) return false;
+      for (const id of [...sceneStats.cache.keys()]) if (!order.includes(id)) sceneStats.cache.delete(id);
+      sceneStats.order = [...order];
+      sceneStats.current = current;
+      return true;
+    },
+    async setSceneHotkeys(keys) {
+      sceneStats.keys = [];
+      return keys.map((one) => {
+        const taken = state.hotkeys.find((hotkey) => hotkey.enabled && hotkey.keys.toLowerCase() === one.keys.toLowerCase());
+        const twice = sceneStats.keys.some((other) => other.keys.toLowerCase() === one.keys.toLowerCase());
+        const registered = !taken && !twice && one.keys.includes("+");
+        if (registered) sceneStats.keys.push({ ...one });
+        return { id: one.id, registered, error: registered ? null : taken ? `${taken.label} uses ${one.keys}` : twice ? "Another scene uses these keys" : "Add Ctrl, Alt or Win" };
+      });
     },
     async updateVideoOverlay(patch) {
       // The demo keeps a count, so the live layers can be checked without the engine.

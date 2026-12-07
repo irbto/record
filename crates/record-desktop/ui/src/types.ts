@@ -13,6 +13,13 @@ export interface Region {
   height: number;
 }
 
+/** The output canvas of a video recording, and where the display or region lands on it, in canvas pixels. */
+export interface OutputCanvas {
+  width: number;
+  height: number;
+  screen: Region;
+}
+
 /** The end of one recording. `discarded` is true when nothing was kept. */
 export interface Stopped {
   kind: "stopped";
@@ -97,6 +104,8 @@ export interface MediaItem {
   modifiedMs: number;
   /** The folder of the project it was found in. */
   folder: string;
+  /** A split manifest lies beside it: window layers and own audio tracks. */
+  split?: boolean;
 }
 
 /** Picture in picture: where a clip sits in the frame, as fractions of it. */
@@ -212,6 +221,8 @@ export interface VideoProject {
   name: string;
   /** Folders whose media the project shows, besides the recordings folder. */
   folders: string[];
+  /** Folders and subfolders the media pool leaves out of "All media" and search; they stay in the project. */
+  hiddenFolders?: string[];
   width: number;
   height: number;
   fps: number;
@@ -340,7 +351,33 @@ export interface Snapshot {
 export type Flag = "copy" | "save" | "upload" | "primaryMonitor" | "autostart" | "closeToTray";
 export type Setting = "folder" | "format" | "delaySeconds" | "intervalSeconds" | "sdrWhiteNits" | "countdownSeconds";
 
+/** One scene as the recorder takes it. Mirrors `ScenePayload` of `src/scenes.rs`. */
+export interface ScenePayload {
+  /** The scene's id, to switch to it when the recorder has it ready. */
+  id?: string;
+  /** Only a ready scene switches; a miss answers `miss` and changes nothing. */
+  cachedOnly?: boolean;
+  name: string;
+  /** Where the capture lands on the canvas, in canvas pixels. */
+  screen: Region | null;
+  /** The captured part of the desktop; null keeps the recording's. */
+  region: Region | null;
+  hidden: { hwnd: number; title: string; process: string }[];
+  transition: "cut" | "fade" | "slideLeft" | "slideRight" | "zoom";
+  durationMs: number;
+}
+
+export interface SceneKeyState {
+  id: string;
+  registered: boolean;
+  error: string | null;
+}
+
 export interface Events {
+  /** A global scene hotkey was pressed: a scene id, `next` or `previous`. */
+  "scene-hotkey": string;
+  /** A global scene hotkey switched the recording itself, at once; the interface follows. */
+  "scene-switched": { id: string };
   sound: SoundUpdate;
   video: VideoUpdate;
   shots: ShotUpdate;
@@ -422,6 +459,8 @@ export interface TrackEffect {
   automation?: Record<string, Key[]>;
   /** 0 to 1: the share of the effect in the output (dry/wet), also automatable as "mix". */
   mix: number;
+  /** Where on the timeline the effect works, in seconds; outside it the sound passes untouched. Missing: the whole track. */
+  range?: { start: number; end: number };
 }
 
 /** A text label on a label track, from start to end in frames. */
@@ -477,6 +516,8 @@ export interface AudioSource {
   pan: number;
   /** Also writes this source alone to its own file. */
   ownTrack: boolean;
+  /** Insert effects, run live after the fader and before pan; recordings carry them. */
+  effects?: TrackEffect[];
 }
 
 /** The sources of the next recordings, audio and video alike. */
@@ -570,7 +611,12 @@ export type AudioEdit =
   | { kind: "generate"; generator: string; params: ParamValues; track: number | null; at: number; frames?: number }
   | { kind: "addTrack"; type: "mono" | "stereo" | "label"; name?: string }
   /** Decodes a file into a new track (null), or inserts it into a track at a frame. Used to record into the workspace. */
-  | { kind: "importFile"; path: string; track: number | null; at: number }
+  /**
+   * `mode` "insert" (the default) pushes later audio along; "overwrite" replaces
+   * the audio under the new take and, where the take ends inside old audio,
+   * crossfades back into it over `crossfadeMs` (default 30).
+   */
+  | { kind: "importFile"; path: string; track: number | null; at: number; mode?: "insert" | "overwrite"; crossfadeMs?: number }
   | { kind: "mixDown"; tracks: number[]; to: "stereo" | "mono"; replace: boolean }
   | { kind: "alignTracks"; tracks: number[]; mode: "zero" | "cursor" | "end" | "together"; at?: number }
   | { kind: "moveTrack"; track: number; to: number }
@@ -618,7 +664,11 @@ export interface Bridge {
    * recording, with their current levels; the saved mix does not change.
    * For video, `captureCursor` (default true) draws the mouse pointer into the recording.
    */
-  startRecording(mode: Recorder, options?: { monitor?: number; fps?: number; region?: Region | null; sources?: string[]; captureCursor?: boolean }): Promise<string>;
+  startRecording(mode: Recorder, options?: { monitor?: number; fps?: number; region?: Region | null; sources?: string[]; captureCursor?: boolean; canvas?: OutputCanvas | null; split?: SplitRequest | null }): Promise<string>;
+  /** The open windows and the programs with sound that a video can split out. */
+  splitSources(): Promise<SplitSources>;
+  /** The tracks a split recording adds to a project of this size, or null for a plain one. */
+  splitImport(path: string, width: number, height: number): Promise<SplitImport | null>;
   /** Saves and stops. During a countdown this cancels the start. */
   stopRecording(mode: Recorder): Promise<void>;
   setPaused(mode: Recorder, paused: boolean): Promise<boolean>;
@@ -653,6 +703,24 @@ export interface Bridge {
   /** Sets the layers drawn into the next video recording, as a PNG (null for none), and its bit rate. */
   /** `dynamic` is the number of live patch slots the recording takes; 0 for none. */
   setVideoScene(png: Uint8Array | null, bitrate: number, dynamic?: number): Promise<void>;
+  /**
+   * Makes a scene the program. While a video records: `cached` when the
+   * recorder had the scene ready (by `id`) and takes it at its next frame;
+   * `miss` when it did not and `cachedOnly` was set; `sent` when the layout
+   * went with the overlay set last by `setVideoScene`. `idle` otherwise: the
+   * next recording starts on it.
+   */
+  switchVideoScene(scene: ScenePayload): Promise<"idle" | "cached" | "miss" | "sent">;
+  /**
+   * Makes one scene ready in the running recording: its still picture (PNG at
+   * canvas size, null for none), live slots and layout, under its content
+   * hash. Answers `kept`, `same`, `overBudget` or `idle`.
+   */
+  cacheVideoScene(id: string, hash: string, png: Uint8Array | null, dynamic: number, layout: ScenePayload): Promise<"kept" | "same" | "overBudget" | "idle">;
+  /** The order of the scenes and the program scene, for hotkeys; scenes left out are forgotten. */
+  arrangeVideoScenes(order: string[], current: string): Promise<boolean>;
+  /** Replaces the global scene hotkeys; each answer says whether its keys hold. */
+  setSceneHotkeys(keys: { id: string; keys: string }[]): Promise<SceneKeyState[]>;
   /** Replaces one live rectangle of the scene during a recording; an empty `rgba` clears the slot. */
   updateVideoOverlay(patch: OverlayPatch): Promise<boolean>;
   /** Browser sources: a hidden webview per page, captured as PNG. */
@@ -771,6 +839,8 @@ export interface Bridge {
   setAudioMix(mix: AudioMix): Promise<void>;
   /** Changes one source live, also during a recording. */
   setAudioSourceLevel(id: string, gainDb: number, muted: boolean, pan: number, solo?: boolean): Promise<void>;
+  /** Replaces the insert effects of one source, live; an effect that keeps its id keeps its state. */
+  setAudioSourceEffects(id: string, effects: TrackEffect[]): Promise<void>;
   /** Meters without recording, while the mixer shows. */
   setAudioMonitor(on: boolean): Promise<void>;
   /** Ends the program. */
@@ -790,4 +860,51 @@ export interface Bridge {
   /** Tells every window that this one saved the video project. */
   emitProjectSaved(saved: Events["projectSaved"]): Promise<void>;
   on<K extends keyof Events>(event: K, handler: (payload: Events[K]) => void): void;
+}
+
+// ---- Split out: windows as video layers, apps and the microphone as audio tracks. ----
+
+/** One open window that a video can record as a layer of its own. */
+export interface SplitWindowEntry {
+  hwnd: number;
+  title: string;
+  process: string;
+  pid: number;
+  /** Top left in desktop pixels. */
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+}
+
+/** What can be split out now. */
+export interface SplitSources {
+  windows: SplitWindowEntry[];
+  apps: AudioApp[];
+  /** Windows.Graphics.Capture works here (Windows 10 1903 or newer). */
+  windowCapture: boolean;
+  /** Per-app sound capture works here. */
+  appCapture: boolean;
+  /** Why one of the two does not. */
+  note: string | null;
+}
+
+/** What one video records on its own besides the screen and the mix. */
+export interface SplitRequest {
+  windows: { hwnd: number; title: string; process: string }[];
+  apps: { exe: string; name: string }[];
+  mic: boolean;
+  /** Windows painted black in the recording, wherever they move. */
+  hidden: { hwnd: number; title: string; process: string }[];
+}
+
+/** The tracks a split recording adds: clips start at 0 and run the whole file. */
+export interface SplitImport {
+  /** Window layers, back first, placed where each window was. */
+  video: TimelineTrack[];
+  /** One per app or microphone. */
+  audio: TimelineTrack[];
+  /** Mute the mixed sound of the screen clip. */
+  muteMix: boolean;
 }

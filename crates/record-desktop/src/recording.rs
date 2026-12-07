@@ -36,9 +36,10 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::{
     commands::{AppState, MINIMIZE_TIME, SOUND_EVENT, VIDEO_EVENT, lock},
     editing::{EditState, audio_saved},
-    engines::{Control, Report, default_folder, start_sound, start_video, stopping},
+    engines::{Control, Report, VideoCanvas, default_folder, start_sound, start_video, stopping},
     files::own_output,
-    payload::{Mode, Region, SoundUpdate, VideoUpdate},
+    payload::{Mode, OutputCanvas, Region, SoundUpdate, VideoUpdate},
+    split_out::SplitRequest,
     tray::Activity,
 };
 
@@ -266,6 +267,15 @@ fn remove_output(mode: Mode, output: &Path) -> Result<(), String> {
             output.display()
         ));
     }
+    if mode == Mode::Video {
+        // The side files of a split recording go with it (own-track WAVs
+        // are announced to the mixer, which keeps its own rules for them).
+        let _ = fs::remove_file(record_core::video::split::split_manifest_path(output));
+        let _ = fs::remove_file(record_core::video::windows_meta::windows_sidecar(output));
+        for index in 0..crate::split_out::MAX_WINDOWS {
+            let _ = fs::remove_file(record_core::video::split::window_layer_path(output, index));
+        }
+    }
     let mut attempt = 1;
     loop {
         let removed = if mode == Mode::Audio {
@@ -306,6 +316,9 @@ enum Ending {
 /// Ends one recording: frees its slot, deletes a discarded output, tells
 /// the interface, and exits the program when it waited for this.
 fn finish(app: &AppHandle, mode: Mode, ending: Ending) {
+    if mode == Mode::Video {
+        app.state::<crate::scenes::SceneState>().end();
+    }
     let state = app.state::<AppState>();
     let edits = app.state::<EditState>();
     let ended = lock(&state.running).slot(mode).and_then(Option::take);
@@ -369,6 +382,10 @@ struct Launch {
     only: Option<record_core::audio::mixer::MixPlan>,
     /// Draws the mouse pointer into a video.
     capture_cursor: bool,
+    /// The output canvas of a video; none records the crop as it is.
+    canvas: Option<VideoCanvas>,
+    /// Windows, apps and the microphone recorded on their own beside a video.
+    split: SplitRequest,
 }
 
 impl Launch {
@@ -437,10 +454,15 @@ impl Launch {
     /// Starts the video engine.
     fn video(self) {
         let app = self.app;
+        // Scene switches reach this recording through its mailbox.
+        let scenes = app
+            .state::<crate::scenes::SceneState>()
+            .begin(self.shot.monitor);
         // The scene the interface set last applies when capture starts.
         let mut scene = lock(&app.state::<AppState>().video_scene).clone();
         scene.capture_cursor = self.capture_cursor;
-        let mix = crate::mixer::recording_mix_with(&app, "video", self.only);
+        let mut mix = crate::mixer::recording_mix_with(&app, "video", self.only);
+        self.split.apply(&mut mix.plan);
         let saved = {
             let app = app.clone();
             Arc::new(move |summary: &_| app.state::<EditState>().remember_video(summary))
@@ -457,8 +479,12 @@ impl Launch {
             self.output,
             self.shot.monitor,
             self.shot.crop,
+            self.canvas,
+            self.split.window_targets(),
+            self.split.hidden.iter().map(|one| one.hwnd).collect(),
             self.fps,
             scene,
+            Some(scenes),
             Some(mix),
             &self.control,
             saved,
@@ -478,13 +504,23 @@ pub fn begin(
     target: CaptureTarget,
     fps: Option<u32>,
 ) -> Result<String, String> {
-    begin_with(app, mode, target, fps, None, true)
+    begin_with(
+        app,
+        mode,
+        target,
+        fps,
+        None,
+        true,
+        None,
+        SplitRequest::default(),
+    )
 }
 
 /// As [`begin`], taking only the mixer sources with these ids. A missing or
 /// empty list takes the whole mix; an unknown id fails before anything starts.
 /// The stored mix does not change. `capture_cursor` draws the mouse pointer
 /// into a video.
+#[allow(clippy::too_many_arguments)]
 pub fn begin_with(
     app: &AppHandle,
     mode: Mode,
@@ -492,6 +528,8 @@ pub fn begin_with(
     fps: Option<u32>,
     sources: Option<&[String]>,
     capture_cursor: bool,
+    canvas: Option<VideoCanvas>,
+    split: SplitRequest,
 ) -> Result<String, String> {
     let only = crate::mixer::chosen_plan(app, sources)?;
     let state = app.state::<AppState>();
@@ -565,6 +603,8 @@ pub fn begin_with(
         countdown,
         only,
         capture_cursor,
+        canvas,
+        split,
     };
     let spawned = thread::Builder::new()
         .name("recording-start".to_owned())
@@ -704,9 +744,12 @@ fn desktop_rect(region: Region) -> Result<DesktopRect, String> {
 /// Starts an audio or a video recording and returns the path of its file or
 /// session folder.
 ///
-/// `region` records one part of the desktop and wins over `monitor`. The
-/// command returns before capture starts. The events tell the rest.
+/// `region` records one part of the desktop and wins over `monitor`.
+/// `canvas` is the output canvas of a video, with the place of the capture
+/// on it; without it the capture is the picture. The command returns before
+/// capture starts. The events tell the rest.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn start_recording(
     app: AppHandle,
     mode: Mode,
@@ -715,12 +758,27 @@ pub fn start_recording(
     region: Option<Region>,
     sources: Option<Vec<String>>,
     capture_cursor: Option<bool>,
+    canvas: Option<OutputCanvas>,
+    split: Option<SplitRequest>,
 ) -> Result<String, String> {
     let target = match region.filter(|_| mode == Mode::Video) {
         Some(region) => CaptureTarget::Region(desktop_rect(region)?),
         None => CaptureTarget::Monitor(monitor.unwrap_or(0)),
     };
-    begin_with(&app, mode, target, fps, sources.as_deref(), capture_cursor.unwrap_or(true))
+    let canvas = canvas
+        .filter(|_| mode == Mode::Video)
+        .map(VideoCanvas::from_payload)
+        .transpose()?;
+    begin_with(
+        &app,
+        mode,
+        target,
+        fps,
+        sources.as_deref(),
+        capture_cursor.unwrap_or(true),
+        canvas,
+        split.unwrap_or_default(),
+    )
 }
 
 /// Asks the recording of one mode to save its file.

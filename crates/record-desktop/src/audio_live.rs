@@ -73,6 +73,16 @@ pub struct TrackEffectInfo {
     pub automation: HashMap<String, Vec<KeyIn>>,
     #[serde(default = "full")]
     pub mix: f64,
+    /// Where on the timeline it works, in seconds; none is the whole track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<EffectRange>,
+}
+
+/// A stretch of the timeline, in seconds.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+pub struct EffectRange {
+    pub start: f64,
+    pub end: f64,
 }
 
 /// Converts a chain from the interface.
@@ -95,6 +105,7 @@ pub fn chain_from(list: Vec<TrackEffectInfo>) -> Result<Vec<TrackEffect>, String
                 (key, keys)
             }));
             TrackEffect::new(effect.id, effect.enabled, params, automation, effect.mix)
+                .map(|made| made.with_range(effect.range.map(|r| (r.start, r.end))))
                 .map_err(text)
         })
         .collect()
@@ -145,6 +156,7 @@ pub fn chain_info(list: &[TrackEffect]) -> Vec<TrackEffectInfo> {
                 })
                 .collect(),
             mix: effect.mix,
+            range: effect.range.map(|(start, end)| EffectRange { start, end }),
         })
         .collect()
 }
@@ -494,7 +506,9 @@ pub fn audio_doc_processed_peaks(
         .iter()
         .map(|channel| channel.peaks(start, end, bins))
         .collect();
-    let columns = if !track.has_effects() || end.partial_cmp(&start) != Some(std::cmp::Ordering::Greater) {
+    let columns = if !track.has_effects()
+        || end.partial_cmp(&start) != Some(std::cmp::Ordering::Greater)
+    {
         raw
     } else {
         let width = (end - start) / bins as f64;

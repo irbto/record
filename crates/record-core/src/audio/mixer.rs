@@ -26,6 +26,8 @@ use std::{
 
 use anyhow::{Context, Result};
 
+use crate::audio_edit::chain::{Chain, TrackEffect};
+
 /// Sample rate of every mix, in frames per second.
 pub const SESSION_RATE: u32 = 48_000;
 /// Sound a ring holds before it plays, and the level it keeps.
@@ -150,6 +152,8 @@ pub struct MixSource {
     pub level: SourceLevel,
     /// Also writes this source alone to its own file.
     pub own_track: bool,
+    /// Insert effects, run live after the fader and before pan and the sum.
+    pub effects: Vec<TrackEffect>,
 }
 
 /// The sources of one recording.
@@ -176,6 +180,7 @@ impl MixPlan {
                 name: name.to_owned(),
                 level: SourceLevel::default(),
                 own_track: false,
+                effects: Vec::new(),
             }],
         }
     }
@@ -190,7 +195,18 @@ impl MixPlan {
 
 /// Live levels shared by the interface and every running mixer.
 #[derive(Clone, Debug, Default)]
-pub struct MixControls(Arc<Mutex<HashMap<String, SourceLevel>>>);
+pub struct MixControls(Arc<Mutex<Live>>);
+
+/// What the interface changes while a mix runs.
+#[derive(Debug, Default)]
+struct Live {
+    /// Gain, mute, solo, and pan per source.
+    levels: HashMap<String, SourceLevel>,
+    /// Insert effects per source.
+    effects: HashMap<String, Vec<TrackEffect>>,
+    /// Counts changes of `effects`, so mixers rebuild only after one.
+    generation: u64,
+}
 
 impl MixControls {
     /// Creates controls that hold the starting levels of a plan.
@@ -203,11 +219,16 @@ impl MixControls {
 
     /// Replaces every level with the starting levels of a plan.
     pub fn load(&self, plan: &MixPlan) {
-        let mut levels = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        levels.clear();
+        let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        live.levels.clear();
+        live.effects.clear();
         for source in &plan.sources {
-            levels.insert(source.id.clone(), source.level.clamped());
+            live.levels
+                .insert(source.id.clone(), source.level.clamped());
+            live.effects
+                .insert(source.id.clone(), source.effects.clone());
         }
+        live.generation += 1;
     }
 
     /// Sets the level of one source. Running mixers use it on their next tick.
@@ -215,15 +236,39 @@ impl MixControls {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .levels
             .insert(id.to_owned(), level.clamped());
+    }
+
+    /// Sets the insert effects of one source. Running mixers take them on
+    /// their next tick; an effect that keeps its id keeps its state.
+    pub fn set_effects(&self, id: &str, effects: Vec<TrackEffect>) {
+        let mut live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        live.effects.insert(id.to_owned(), effects);
+        live.generation += 1;
+    }
+
+    /// The effects of each id when they changed since `seen`, with the new
+    /// generation; `None` when nothing changed.
+    #[must_use]
+    pub fn effects_since(&self, seen: u64, ids: &[String]) -> Option<(u64, Vec<Vec<TrackEffect>>)> {
+        let live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (live.generation != seen).then(|| {
+            (
+                live.generation,
+                ids.iter()
+                    .map(|id| live.effects.get(id).cloned().unwrap_or_default())
+                    .collect(),
+            )
+        })
     }
 
     /// Returns the level of each id, or the default for an unknown id.
     #[must_use]
     pub fn levels(&self, ids: &[String]) -> Vec<SourceLevel> {
-        let levels = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let live = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         ids.iter()
-            .map(|id| levels.get(id).copied().unwrap_or_default())
+            .map(|id| live.levels.get(id).copied().unwrap_or_default())
             .collect()
     }
 }
@@ -530,6 +575,23 @@ pub fn to_i16(sample: f32) -> i16 {
     (sample * f32::from(i16::MAX)).round() as i16
 }
 
+/// A sample, or silence for one an effect broke.
+#[inline]
+fn finite(sample: f32) -> f32 {
+    if sample.is_finite() { sample } else { 0.0 }
+}
+
+/// Ids of sources that only write their own track and stay out of the sum:
+/// the apps and the microphone split out of a video, whose sound the mix
+/// already has through the desktop loopback.
+pub const TRACK_ONLY_PREFIX: &str = "split:";
+
+/// Reports whether a source id is one of [`TRACK_ONLY_PREFIX`].
+#[must_use]
+pub fn is_track_only(id: &str) -> bool {
+    id.starts_with(TRACK_ONLY_PREFIX)
+}
+
 /// Sums sources with their levels and keeps their meters.
 #[derive(Debug)]
 pub struct Mixer {
@@ -539,18 +601,60 @@ pub struct Mixer {
     meters: Vec<MeterSums>,
     /// Frames in the open meter window.
     meter_frames: u64,
+    /// Session rate, for the insert effects.
+    rate: u32,
+    /// The insert chain of each source, in plan order.
+    chains: Vec<Option<Chain>>,
+    /// The effects each chain holds now.
+    held: Vec<Vec<TrackEffect>>,
+    /// Frames mixed so far: the clock of effect automation.
+    clock: i64,
+    /// Left and right of one source while its chain runs.
+    scratch: [Vec<f32>; 2],
 }
 
 impl Mixer {
     /// Creates a mixer for sources in this order.
     #[must_use]
     pub fn new(ids: Vec<String>) -> Self {
+        Self::with_rate(ids, SESSION_RATE)
+    }
+
+    /// Creates a mixer whose insert effects run at `rate`.
+    #[must_use]
+    pub fn with_rate(ids: Vec<String>, rate: u32) -> Self {
         let meters = vec![MeterSums::default(); ids.len() + 1];
+        let count = ids.len();
         Self {
             ids,
             meters,
             meter_frames: 0,
+            rate,
+            chains: (0..count).map(|_| None).collect(),
+            held: vec![Vec::new(); count],
+            clock: 0,
+            scratch: [Vec::new(), Vec::new()],
         }
+    }
+
+    /// Sets the insert effects of the source at `index`. Effects that keep
+    /// their id keep their state (a reverb tail, a compressor's envelope).
+    pub fn set_effects(&mut self, index: usize, effects: &[TrackEffect]) {
+        let (Some(slot), Some(held)) = (self.chains.get_mut(index), self.held.get_mut(index))
+        else {
+            return;
+        };
+        if *held == effects {
+            return;
+        }
+        match slot {
+            Some(chain) => drop(chain.update(effects, Vec::new())),
+            None if effects.iter().any(|effect| effect.enabled) => {
+                *slot = Some(Chain::new(effects, 2, self.rate, None));
+            }
+            None => {}
+        }
+        *held = effects.to_vec();
     }
 
     /// Source ids in plan order.
@@ -571,21 +675,45 @@ impl Mixer {
         let mut sum = vec![[0.0_f32; 2]; frames];
         let mut sources = Vec::with_capacity(inputs.len());
         for (index, input) in inputs.iter().enumerate() {
-            let level = levels.get(index).copied().unwrap_or_default();
-            let (left_gain, right_gain) = channel_gains(level, any_solo);
-            // A soloed-out source keeps its own track at its fader; only
-            // mute silences the track too.
-            let (track_left, track_right) = channel_gains(level, false);
+            let level = levels.get(index).copied().unwrap_or_default().clamped();
+            // The fader, then the inserts, then pan and the switches. A
+            // soloed-out source keeps its own track; only mute silences it.
+            let gain = db_to_gain(level.gain_db);
+            let [left, right] = &mut self.scratch;
+            left.clear();
+            right.clear();
+            for frame in input.iter().take(frames) {
+                left.push(frame[0] * gain);
+                right.push(frame[1] * gain);
+            }
+            left.resize(frames, 0.0);
+            right.resize(frames, 0.0);
+            if let Some(Some(chain)) = self.chains.get_mut(index)
+                && !chain.is_empty()
+            {
+                chain.process(&mut [left.as_mut_slice(), right.as_mut_slice()], self.clock);
+            }
+            let (pan_left, pan_right) = pan_gains(level.pan);
+            let (track_left, track_right) = if level.muted {
+                (0.0, 0.0)
+            } else {
+                (pan_left, pan_right)
+            };
+            let track_only = self.ids.get(index).is_some_and(|id| is_track_only(id));
+            let (mix_left, mix_right) = if level.muted || track_only || (any_solo && !level.solo) {
+                (0.0, 0.0)
+            } else {
+                (pan_left, pan_right)
+            };
             let mut track = Vec::with_capacity(frames);
-            for (frame, slot) in input.iter().take(frames).zip(sum.iter_mut()) {
-                let mixed = [frame[0] * left_gain, frame[1] * right_gain];
-                slot[0] += mixed[0];
-                slot[1] += mixed[1];
-                let alone = [frame[0] * track_left, frame[1] * track_right];
+            for ((l, r), slot) in left.iter().zip(right.iter()).zip(sum.iter_mut()) {
+                let (l, r) = (finite(*l), finite(*r));
+                slot[0] += l * mix_left;
+                slot[1] += r * mix_right;
+                let alone = [l * track_left, r * track_right];
                 self.meters[index].add(alone);
                 track.push(alone);
             }
-            track.resize(frames, [0.0; 2]);
             sources.push(track);
         }
         let master = self.ids.len();
@@ -601,6 +729,7 @@ impl Mixer {
             block.right.push(clipped[1]);
         }
         self.meter_frames += frames as u64;
+        self.clock += frames as i64;
         block
     }
 
@@ -975,6 +1104,99 @@ mod tests {
         assert!(WavWriter::create(directory.path().join("track.wav").as_path(), 48_000).is_err());
     }
 
+    fn insert(kind: &str, id: &str, mix: f64) -> TrackEffect {
+        use crate::audio_edit::{chain::Automation, params::Params};
+        TrackEffect::new(
+            id.to_owned(),
+            true,
+            Params::effect(kind, HashMap::new()).unwrap(),
+            Automation::default(),
+            mix,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_insert_changes_only_its_own_source() {
+        let mut mixer = Mixer::new(vec!["a".into(), "b".into()]);
+        mixer.set_effects(0, &[insert("invert", "flip", 1.0)]);
+        let inputs = [ramp(4_800, 0.25), ramp(4_800, 0.25)];
+        let levels = [SourceLevel::default(); 2];
+        let mut block = mixer.mix(&inputs, &levels, 4_800);
+        for _ in 0..4 {
+            block = mixer.mix(&inputs, &levels, 4_800);
+        }
+        let last = 4_799;
+        assert!(
+            (block.sources[0][last][0] + 0.25).abs() < 1e-3,
+            "a is inverted: {:?}",
+            block.sources[0][last]
+        );
+        assert!(
+            (block.sources[1][last][0] - 0.25).abs() < 1e-6,
+            "b is untouched"
+        );
+        assert!(
+            block.left[last].abs() < 1e-3,
+            "the two cancel in the sum: {}",
+            block.left[last]
+        );
+        // Taking the insert out gives the plain sum again.
+        mixer.set_effects(0, &[]);
+        for _ in 0..4 {
+            block = mixer.mix(&inputs, &levels, 4_800);
+        }
+        assert!(
+            (block.left[last] - 0.5).abs() < 1e-3,
+            "{}",
+            block.left[last]
+        );
+    }
+
+    /// Sends one click through a reverb insert, changes the insert at
+    /// frame 4800, and answers the loudest sample after the change.
+    fn tail_after_change(next: TrackEffect) -> f32 {
+        let mut mixer = Mixer::new(vec!["a".into()]);
+        mixer.set_effects(0, &[insert("reverb", "room", 1.0)]);
+        let level = [SourceLevel::default()];
+        let mut click = ramp(4_800, 0.0);
+        click[10] = [0.9, 0.9];
+        mixer.mix(&[click], &level, 4_800);
+        mixer.set_effects(0, &[next]);
+        let quiet = [ramp(4_800, 0.0)];
+        let block = mixer.mix(&quiet, &level, 4_800);
+        block.sources[0]
+            .iter()
+            .map(|frame| frame[0].abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_live_change_to_an_insert_keeps_its_state() {
+        // The same insert with a new mix keeps ringing after the change.
+        let kept = tail_after_change(insert("reverb", "room", 0.8));
+        assert!(kept > 1e-4, "the reverb tail went on: {kept}");
+        // A new insert in its place starts from silence.
+        let fresh = tail_after_change(insert("reverb", "other", 0.8));
+        assert!(
+            fresh < kept * 0.1,
+            "a new reverb has no tail: {fresh} vs {kept}"
+        );
+    }
+
+    #[test]
+    fn controls_hand_out_effects_only_after_a_change() {
+        let plan = MixPlan::default_loopback();
+        let controls = MixControls::from_plan(&plan);
+        let ids = vec!["main".to_owned()];
+        let (seen, lists) = controls.effects_since(u64::MAX, &ids).unwrap();
+        assert!(lists[0].is_empty());
+        assert!(controls.effects_since(seen, &ids).is_none());
+        controls.set_effects("main", vec![insert("invert", "x", 1.0)]);
+        let (_, lists) = controls.effects_since(seen, &ids).unwrap();
+        assert_eq!(lists[0].len(), 1);
+    }
+
     #[test]
     fn source_names_become_safe_file_stems() {
         assert_eq!(file_stem("Spotify"), "spotify");
@@ -984,5 +1206,32 @@ mod tests {
             SourceKind::parse(SourceKind::ExceptApp.as_str()),
             Some(SourceKind::ExceptApp)
         );
+    }
+}
+
+#[cfg(test)]
+mod track_only_tests {
+    use super::*;
+
+    #[test]
+    fn a_track_only_source_writes_its_track_but_stays_out_of_the_mix() {
+        let mut mixer = Mixer::new(vec!["desktop".into(), "split:app:a.exe".into()]);
+        let inputs = [vec![[0.25_f32; 2]; 4], vec![[0.5_f32; 2]; 4]];
+        let plain = SourceLevel::default();
+        let block = mixer.mix(&inputs, &[plain, plain], 4);
+        let (pan, _) = pan_gains(0.0);
+        assert!(
+            block
+                .left
+                .iter()
+                .all(|sample| (sample - 0.25 * pan).abs() < 1e-6)
+        );
+        assert!(
+            block.sources[1]
+                .iter()
+                .all(|frame| (frame[0] - 0.5 * pan).abs() < 1e-6)
+        );
+        assert!(is_track_only("split:mic"));
+        assert!(!is_track_only("main"));
     }
 }

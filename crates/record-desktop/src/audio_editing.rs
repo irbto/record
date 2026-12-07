@@ -172,6 +172,17 @@ pub enum MixTo {
     Mono,
 }
 
+/// How a take goes into a track.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportMode {
+    Insert,
+    Overwrite,
+}
+
+/// The fade of a recording over old audio, in ms, when the interface sends none.
+const RECORD_OVER_FADE_MS: f64 = 30.0;
+
 /// How tracks line up.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -371,6 +382,10 @@ pub enum AudioEdit {
         track: Option<TrackId>,
         #[serde(default)]
         at: usize,
+        /// "insert" (the default) or "overwrite" (record over).
+        mode: Option<ImportMode>,
+        /// The fade back into the old audio after an overwrite, in ms (30).
+        crossfade_ms: Option<f64>,
     },
     MixDown {
         tracks: Vec<TrackId>,
@@ -557,7 +572,13 @@ pub fn audio_doc_edit(
             let open = open.as_mut().ok_or("No audio is open")?;
             open.document.commit(revision, outcome).map_err(text)?
         }
-        AudioEdit::ImportFile { path, track, at } => {
+        AudioEdit::ImportFile {
+            path,
+            track,
+            at,
+            mode,
+            crossfade_ms,
+        } => {
             let file = state.listed(&path)?;
             let rate = lock(&DOCUMENT)
                 .as_ref()
@@ -572,9 +593,23 @@ pub fn audio_doc_edit(
             );
             let mut open = lock(&DOCUMENT);
             let open = open.as_mut().ok_or("No audio is open")?;
-            open.document
-                .import(decoded, &name, track, at)
-                .map_err(text)?
+            match (mode, track) {
+                (Some(ImportMode::Overwrite), Some(track)) => {
+                    let fade = crossfade_ms
+                        .filter(|ms| ms.is_finite())
+                        .unwrap_or(RECORD_OVER_FADE_MS)
+                        .clamp(0.0, 2000.0);
+                    let frames = (fade / 1000.0 * f64::from(rate)).round() as usize;
+                    open.document
+                        .record_over(decoded, track, at, frames)
+                        .map_err(text)?;
+                    Vec::new()
+                }
+                _ => open
+                    .document
+                    .import(decoded, &name, track, at)
+                    .map_err(text)?,
+            }
         }
         edit => {
             let mut open = lock(&DOCUMENT);
@@ -1021,6 +1056,27 @@ fn write_mix(mix: &Mix, target: &Path, extension: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Deletes undo step `step` (1-based) from the history as if it never
+/// happened: all steps from it on with `track` null, or only that track's
+/// change (and the `cascade` of its later steps) with a track. The drop is
+/// one undo step, "Delete step: <name>". Answers the document after it.
+#[tauri::command(async)]
+pub fn audio_doc_drop_step(
+    app: AppHandle,
+    step: usize,
+    track: Option<TrackId>,
+    cascade: Vec<usize>,
+) -> Result<AudioDocInfo, String> {
+    let mut open = lock(&DOCUMENT);
+    let open = open.as_mut().ok_or("No audio is open")?;
+    let before = audio_live::chains(&open.document);
+    open.document
+        .drop_step(step, track, &cascade)
+        .map_err(text)?;
+    audio_live::after_edit(&app, &open.document, &before);
+    Ok(info(open, Vec::new()))
+}
+
 /// Saves the mixdown to a path the person chose, as `mp3` or `wav`, and
 /// makes it the file of the document. Needed for a project that started
 /// empty. The extension follows the format.
@@ -1088,6 +1144,7 @@ mod tests {
             r#"{"kind":"generate","generator":"drums","params":{"bpm":90},"track":3,"at":10,"frames":480}"#,
             r#"{"kind":"addTrack","type":"label"}"#,
             r#"{"kind":"importFile","path":"C:/a.wav","track":null,"at":0}"#,
+            r#"{"kind":"importFile","path":"C:/a.wav","track":1,"at":10,"mode":"overwrite","crossfadeMs":30}"#,
             r#"{"kind":"mixDown","tracks":[1,2],"to":"mono","replace":true}"#,
             r#"{"kind":"alignTracks","tracks":[1],"mode":"cursor","at":100}"#,
             r#"{"kind":"moveTrack","track":1,"to":0}"#,

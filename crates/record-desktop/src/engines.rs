@@ -24,12 +24,62 @@ use record_core::{
     session::{DEFAULT_SEGMENT_DURATION, OutputTarget},
     spectrum::Spectrum,
     video::{
-        self, CropRect, FitMode, OverlayPatches, VideoConfig, VideoEvent, VideoOverlay,
+        self, CropRect, FitMode, OverlayPatches, ScreenRect, VideoConfig, VideoEvent, VideoOverlay,
         VideoSource, VideoSummary,
     },
 };
 
-use crate::payload::{Mode, SoundUpdate, VideoUpdate, extent, file_name, spectrum_bands};
+use crate::payload::{
+    Mode, OutputCanvas, SoundUpdate, VideoUpdate, extent, file_name, spectrum_bands,
+};
+
+/// Longest side of an output canvas, in pixels.
+const CANVAS_SIDE_LIMIT: i32 = 8_192;
+
+/// The output canvas of a video recording and the place of the capture on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VideoCanvas {
+    /// Canvas width, even.
+    pub width: u32,
+    /// Canvas height, even.
+    pub height: u32,
+    /// Where the capture lands, in canvas pixels.
+    pub screen: ScreenRect,
+}
+
+impl VideoCanvas {
+    /// Checks a canvas from the interface: each side 16 to 8192 pixels,
+    /// rounded down to even for the encoder, and a capture rectangle with a
+    /// size that lies at least partly on the canvas.
+    pub fn from_payload(canvas: OutputCanvas) -> Result<Self, String> {
+        let side = |value: i32| (16..=CANVAS_SIDE_LIMIT).contains(&value);
+        if !side(canvas.width) || !side(canvas.height) {
+            return Err(format!(
+                "A canvas of {} by {} is not 16 to {CANVAS_SIDE_LIMIT} pixels a side",
+                canvas.width, canvas.height
+            ));
+        }
+        let screen = canvas.screen;
+        let fits = |start: i32, length: i32, limit: i32| {
+            length > 0 && length <= CANVAS_SIDE_LIMIT * 4 && start < limit && start + length > 0
+        };
+        if !fits(screen.left, screen.width, canvas.width)
+            || !fits(screen.top, screen.height, canvas.height)
+        {
+            return Err("The capture does not lie on the canvas".to_owned());
+        }
+        Ok(Self {
+            width: canvas.width as u32 & !1,
+            height: canvas.height as u32 & !1,
+            screen: ScreenRect {
+                x: screen.left,
+                y: screen.top,
+                width: screen.width as u32,
+                height: screen.height as u32,
+            },
+        })
+    }
+}
 
 /// H.264 bit rate of recordings in bits per second.
 pub const VIDEO_BITRATE: u32 = 20_000_000;
@@ -251,8 +301,12 @@ pub fn start_video(
     output: PathBuf,
     monitor: u32,
     crop: CropRect,
+    canvas: Option<VideoCanvas>,
+    split_windows: Vec<record_core::video::WindowTarget>,
+    hidden_windows: Vec<i64>,
     fps: u32,
     scene: VideoScene,
+    scenes: Option<Arc<record_core::video::scenes::SceneSwitcher>>,
     mix: Option<RecordingMix>,
     control: &Control,
     saved: Arc<dyn Fn(&VideoSummary) + Send + Sync>,
@@ -293,8 +347,10 @@ pub fn start_video(
                     source: VideoSource::Index(monitor),
                     crop,
                     fit: FitMode::default(),
-                    canvas_width: 0,
-                    canvas_height: 0,
+                    // Without a canvas the crop is the picture, as before.
+                    canvas_width: canvas.map_or(0, |canvas| canvas.width),
+                    canvas_height: canvas.map_or(0, |canvas| canvas.height),
+                    screen: canvas.map(|canvas| canvas.screen),
                     video_bitrate: scene.bitrate,
                     audio_bitrate: VIDEO_AUDIO_BITRATE,
                     fps,
@@ -306,6 +362,10 @@ pub fn start_video(
                     overlay: scene.overlay,
                     patches: scene.patches,
                     capture_cursor: scene.capture_cursor,
+                    windows: split_windows,
+                    window_geometry: true,
+                    hidden_windows,
+                    scenes,
                 };
                 // The interface draws its own preview of the monitor, so the
                 // recorder sends none.
@@ -351,4 +411,44 @@ pub fn start_video(
 #[must_use]
 pub fn stopping(control: &Control) -> bool {
     control.stop.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::payload::Region;
+
+    fn canvas(width: i32, height: i32, screen: (i32, i32, i32, i32)) -> OutputCanvas {
+        OutputCanvas {
+            width,
+            height,
+            screen: Region {
+                left: screen.0,
+                top: screen.1,
+                width: screen.2,
+                height: screen.3,
+            },
+        }
+    }
+
+    #[test]
+    fn a_canvas_from_the_interface_is_checked_and_made_even() {
+        let made = VideoCanvas::from_payload(canvas(1921, 1080, (-40, 0, 2000, 1080))).unwrap();
+        assert_eq!((made.width, made.height), (1920, 1080));
+        assert_eq!(
+            made.screen,
+            ScreenRect {
+                x: -40,
+                y: 0,
+                width: 2000,
+                height: 1080
+            }
+        );
+        assert!(VideoCanvas::from_payload(canvas(8, 1080, (0, 0, 8, 8))).is_err());
+        assert!(VideoCanvas::from_payload(canvas(9000, 1080, (0, 0, 8, 8))).is_err());
+        assert!(VideoCanvas::from_payload(canvas(1920, 1080, (0, 0, 0, 8))).is_err());
+        // A capture wholly off the canvas is refused.
+        assert!(VideoCanvas::from_payload(canvas(1920, 1080, (1920, 0, 100, 100))).is_err());
+        assert!(VideoCanvas::from_payload(canvas(1920, 1080, (-100, 0, 100, 100))).is_err());
+    }
 }

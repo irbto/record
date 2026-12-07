@@ -330,8 +330,8 @@ function videoPage(): HTMLElement[] {
         keyField("y", clip, { label: "Pos Y", unit: "%", min: -100, max: () => 100, step: 0.1, digits: 1, drag: 0.2, factor: 100 }),
         keyField("scale", clip, { label: "Zoom", unit: "%", min: 2, max: () => 800, step: 1, digits: 0, drag: 0.5, factor: 100 }),
         keyField("rotation", clip, { label: "Rotate", unit: "°", min: -360, max: () => 360, step: 0.5, digits: 1, drag: 0.5 }),
-        keyField("rotateX", clip, { label: "Tilt", unit: "°", min: -89, max: () => 89, step: 0.5, digits: 1, drag: 0.5, title: "3D tilt · positive leans the top away" }),
-        keyField("rotateY", clip, { label: "Turn", unit: "°", min: -89, max: () => 89, step: 0.5, digits: 1, drag: 0.5, title: "3D turn · positive turns the right side away" }),
+        keyField("rotateX", clip, { label: "Tilt", unit: "°", min: -Infinity, max: () => Infinity, step: 0.5, digits: 1, drag: 0.5, title: "3D tilt · positive leans the top away" }),
+        keyField("rotateY", clip, { label: "Turn", unit: "°", min: -Infinity, max: () => Infinity, step: 0.5, digits: 1, drag: 0.5, title: "3D turn · positive turns the right side away" }),
         keyField("perspective", clip, { label: "Depth", unit: "×", min: 0.2, max: () => 20, step: 0.05, digits: 2, drag: 0.02, title: "The camera's distance in frame widths · larger is flatter" }),
         placeChips(id),
         panCropRow(id),
@@ -660,4 +660,22 @@ function paintInspector(): void {
 
 export function setupInspector(): void {
   onPaint("inspector", paintInspector);
+  // A tool that asks for a section (the 3D transform of the viewer): bring the inspector forward on
+  // the Video page, open the section and scroll the field into view.
+  document.addEventListener("record:revealInspector", (event) => {
+    const { section: id, channel } = (event as CustomEvent<{ section: string; channel?: string }>).detail;
+    ed.host.openDock("inspector");
+    if (!openSections.has(id)) {
+      openSections.add(id);
+      store("record.vinspector.open", [...openSections]);
+    }
+    if (page !== "video") page = "video";
+    builtFor = "";
+    paintInspector();
+    const element = document.querySelector<HTMLElement>(`.ip-sec[data-section="${id}"]`);
+    const field = (channel && element?.querySelector<HTMLElement>(`.ip-row[data-channel="${channel}"]`)) || element;
+    field?.scrollIntoView({ block: "center", behavior: "smooth" });
+    field?.classList.add("flash");
+    window.setTimeout(() => field?.classList.remove("flash"), 900);
+  });
 }

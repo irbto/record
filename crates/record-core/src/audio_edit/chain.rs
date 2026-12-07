@@ -225,6 +225,9 @@ pub struct TrackEffect {
     pub automation: Automation,
     /// The share of the effect in the output, 0 to 1.
     pub mix: f64,
+    /// Where on the timeline the effect works, in seconds (start, end);
+    /// outside it the effect is bypassed. None covers the whole track.
+    pub range: Option<(f64, f64)>,
 }
 
 impl TrackEffect {
@@ -256,7 +259,22 @@ impl TrackEffect {
             } else {
                 1.0
             },
+            range: None,
         })
+    }
+
+    /// Limits the effect to a stretch of the timeline, in seconds.
+    #[must_use]
+    pub fn with_range(mut self, range: Option<(f64, f64)>) -> Self {
+        self.range =
+            range.filter(|(start, end)| start.is_finite() && end.is_finite() && end > start);
+        self
+    }
+
+    /// Whether the effect works at a time.
+    fn covers(&self, seconds: f64) -> bool {
+        self.range
+            .is_none_or(|(start, end)| seconds >= start && seconds < end)
     }
 
     /// The catalogue id.
@@ -493,6 +511,11 @@ impl Chain {
                         .automation
                         .value(MIX_KEY, seconds)
                         .unwrap_or(stage.effect.mix);
+                    let mix = if stage.effect.covers(seconds) {
+                        mix
+                    } else {
+                        0.0
+                    };
                     stage.mix.to(mix.clamp(0.0, 1.0));
                     stage.primed = true;
                 }
@@ -723,6 +746,7 @@ pub fn run_offline(
         params: params.clone(),
         automation: Automation::default(),
         mix: 1.0,
+        range: None,
     };
     let len = channels.iter().map(Vec::len).max().unwrap_or(0);
     let count = channels.len().max(1);
@@ -791,6 +815,13 @@ pub fn earliest_change(old: &[TrackEffect], new: &[TrackEffect], rate: u32) -> O
                 && key != MIX_KEY;
             if !animated && a.params.values().get(key) != b.params.values().get(key) {
                 return Some(0);
+            }
+        }
+        if a.range != b.range {
+            // A whole-track side changes everything; two ranges change from the earlier start.
+            match (a.range, b.range) {
+                (Some((x, _)), Some((y, _))) => note(x.min(y)),
+                _ => return Some(0),
             }
         }
         let a_mix_keys = a.automation.0.contains_key(MIX_KEY);

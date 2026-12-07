@@ -60,6 +60,21 @@ pub struct Region {
     pub height: i32,
 }
 
+/// The output canvas of a video recording, and where the captured picture
+/// lands on it. The overlay and the live patches are drawn at its size.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OutputCanvas {
+    /// Canvas width in pixels.
+    #[serde(deserialize_with = "whole")]
+    pub width: i32,
+    /// Canvas height in pixels.
+    #[serde(deserialize_with = "whole")]
+    pub height: i32,
+    /// The rectangle of the capture on the canvas, in canvas pixels. It may
+    /// reach past the canvas.
+    pub screen: Region,
+}
+
 /// One report from a running audio recording.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

@@ -24,7 +24,9 @@ pub mod files;
 pub mod mixer;
 pub mod payload;
 pub mod recording;
+pub mod scenes;
 pub mod screens;
+pub mod split_out;
 pub mod timeline;
 pub mod tray;
 
@@ -169,6 +171,7 @@ pub fn run() {
             app.manage(browser_source::BrowserSources::default());
             app.manage(mixer::MixerState::load());
             app.manage(screens::WindowRoutes::default());
+            app.manage(scenes::SceneState::default());
             commands::forward_captures(app.handle());
             add_tray(app)?;
             if !has_argument(&arguments, HIDDEN_ARGUMENT) {
@@ -253,10 +256,15 @@ pub fn run() {
             mixer::get_audio_mix,
             mixer::set_audio_mix,
             mixer::set_audio_source_level,
+            mixer::set_audio_source_effects,
             mixer::set_audio_monitor,
             commands::copy_picture,
             commands::save_picture,
             commands::set_video_scene,
+            scenes::switch_video_scene,
+            scenes::cache_video_scene,
+            scenes::arrange_video_scenes,
+            scenes::set_scene_hotkeys,
             commands::update_video_overlay,
             browser_source::browser_source_open,
             browser_source::browser_source_frame,
@@ -291,6 +299,7 @@ pub fn run() {
             audio_editing::audio_doc_save_as,
             audio_editing::audio_doc_preview,
             audio_editing::audio_doc_analyze,
+            audio_editing::audio_doc_drop_step,
             audio_live::audio_doc_live_effects,
             audio_live::audio_doc_processed_peaks,
             audio_live::audio_doc_position,
@@ -299,6 +308,8 @@ pub fn run() {
             timeline::media_folders,
             timeline::list_media,
             timeline::probe_media,
+            timeline::split_import,
+            split_out::split_sources,
             timeline::source_frame,
             timeline::source_waveform,
             timeline::save_project,

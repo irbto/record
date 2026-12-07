@@ -57,10 +57,52 @@ export type Command =
   | "zoomOut"
   | "zoomFit"
   | "zoomSelection"
-  | "zoomToggle";
+  | "zoomToggle"
+  | ImageCommand;
+
+/** The commands of the image editor. They act only while it is open, so their keys may repeat those of the window. */
+export type ImageCommand =
+  | "imgSelect"
+  | "imgRect"
+  | "imgEllipse"
+  | "imgLine"
+  | "imgArrow"
+  | "imgPen"
+  | "imgHighlight"
+  | "imgText"
+  | "imgStep"
+  | "imgBlur"
+  | "imgCrop"
+  | "imgEyedropper"
+  | "imgHand"
+  | "imgZoom"
+  | "imgUndo"
+  | "imgRedo"
+  | "imgSave"
+  | "imgSaveCopy"
+  | "imgCopyImage"
+  | "imgCut"
+  | "imgCopy"
+  | "imgPaste"
+  | "imgDuplicate"
+  | "imgSelectAll"
+  | "imgGroup"
+  | "imgUngroup"
+  | "imgForward"
+  | "imgBackward"
+  | "imgFront"
+  | "imgBack"
+  | "imgSwapColors"
+  | "imgResetColors"
+  | "imgZoomIn"
+  | "imgZoomOut"
+  | "imgFit"
+  | "imgActual";
+
+export type BindGroup = "Window" | "Recording" | "Editor" | "Image";
 
 /** Every command, in the order of the Key binds dialog. */
-export const commands: { id: Command; label: string; keys: string; group: "Window" | "Recording" | "Editor" }[] = [
+export const commands: { id: Command; label: string; keys: string; group: BindGroup }[] = [
   { id: "home", label: "Home", keys: "Ctrl+0", group: "Window" },
   { id: "audio", label: "System audio", keys: "Ctrl+1", group: "Window" },
   { id: "video", label: "Screen capture", keys: "Ctrl+2", group: "Window" },
@@ -117,7 +159,46 @@ export const commands: { id: Command; label: string; keys: string; group: "Windo
   { id: "zoomFit", label: "Fit timeline", keys: "Shift+Z", group: "Editor" },
   { id: "zoomSelection", label: "Fit the selected clips", keys: "Alt+F", group: "Editor" },
   { id: "zoomToggle", label: "Zoom toggle: the whole project, and back", keys: "Z", group: "Editor" },
+  { id: "imgSelect", label: "Select tool", keys: "V", group: "Image" },
+  { id: "imgRect", label: "Rectangle tool", keys: "M", group: "Image" },
+  { id: "imgEllipse", label: "Ellipse tool", keys: "L", group: "Image" },
+  { id: "imgLine", label: "Line tool", keys: "\\", group: "Image" },
+  { id: "imgArrow", label: "Arrow tool", keys: "A", group: "Image" },
+  { id: "imgPen", label: "Pen tool", keys: "P", group: "Image" },
+  { id: "imgHighlight", label: "Highlighter tool", keys: "Y", group: "Image" },
+  { id: "imgText", label: "Text tool", keys: "T", group: "Image" },
+  { id: "imgStep", label: "Step marker tool", keys: "N", group: "Image" },
+  { id: "imgBlur", label: "Redact tool", keys: "R", group: "Image" },
+  { id: "imgCrop", label: "Crop tool", keys: "C", group: "Image" },
+  { id: "imgEyedropper", label: "Eyedropper tool", keys: "I", group: "Image" },
+  { id: "imgHand", label: "Hand tool", keys: "H", group: "Image" },
+  { id: "imgZoom", label: "Zoom tool", keys: "Z", group: "Image" },
+  { id: "imgUndo", label: "Undo", keys: "Ctrl+Z", group: "Image" },
+  { id: "imgRedo", label: "Redo", keys: "Ctrl+Y", group: "Image" },
+  { id: "imgSave", label: "Save", keys: "Ctrl+S", group: "Image" },
+  { id: "imgSaveCopy", label: "Save as copy", keys: "Ctrl+Shift+S", group: "Image" },
+  { id: "imgCopyImage", label: "Copy the picture", keys: "Ctrl+Shift+C", group: "Image" },
+  { id: "imgCut", label: "Cut", keys: "Ctrl+X", group: "Image" },
+  { id: "imgCopy", label: "Copy", keys: "Ctrl+C", group: "Image" },
+  { id: "imgPaste", label: "Paste", keys: "Ctrl+V", group: "Image" },
+  { id: "imgDuplicate", label: "Duplicate", keys: "Ctrl+D", group: "Image" },
+  { id: "imgSelectAll", label: "Select all", keys: "Ctrl+A", group: "Image" },
+  { id: "imgGroup", label: "Group", keys: "Ctrl+G", group: "Image" },
+  { id: "imgUngroup", label: "Ungroup", keys: "Ctrl+Shift+G", group: "Image" },
+  { id: "imgForward", label: "Bring forward", keys: "Ctrl+]", group: "Image" },
+  { id: "imgBackward", label: "Send backward", keys: "Ctrl+[", group: "Image" },
+  { id: "imgFront", label: "Bring to front", keys: "Ctrl+Shift+]", group: "Image" },
+  { id: "imgBack", label: "Send to back", keys: "Ctrl+Shift+[", group: "Image" },
+  { id: "imgSwapColors", label: "Swap stroke and fill", keys: "X", group: "Image" },
+  { id: "imgResetColors", label: "Reset colours", keys: "D", group: "Image" },
+  { id: "imgZoomIn", label: "Zoom in", keys: "Ctrl+=", group: "Image" },
+  { id: "imgZoomOut", label: "Zoom out", keys: "Ctrl+-", group: "Image" },
+  { id: "imgFit", label: "Fit to the window", keys: "Ctrl+0", group: "Image" },
+  { id: "imgActual", label: "Actual pixels", keys: "Ctrl+1", group: "Image" },
 ];
+
+/** The image editor binds keys in a scope of its own, apart from the window. */
+const imageScope = (command: Command) => commands.find((one) => one.id === command)?.group === "Image";
 
 const named: Record<string, string> = {
   PrintScreen: "PrtSc",
@@ -214,9 +295,18 @@ export function comboOf(event: KeyboardEvent, shift = true): string | null {
 
 let changed: Partial<Record<Command, string>> = {};
 let byKeys = new Map<string, Command>();
+let byImageKeys = new Map<string, Command>();
 
 function index(): void {
-  byKeys = new Map(commands.map((command) => [sameKeys(keysOf(command.id)), command.id]));
+  byKeys = new Map(commands.filter((one) => one.group !== "Image").map((command) => [sameKeys(keysOf(command.id)), command.id]));
+  byImageKeys = new Map(commands.filter((one) => one.group === "Image").map((command) => [sameKeys(keysOf(command.id)), command.id]));
+  // Whatever shows keys (the tooltips of the image editor) takes the new ones.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("record:binds"));
+}
+
+/** The image editor command that these keys run, if there is one. */
+export function imageCommandFor(keys: string | null): ImageCommand | null {
+  return keys ? ((byImageKeys.get(sameKeys(keys)) as ImageCommand | undefined) ?? null) : null;
 }
 
 /** The keys of one command as they are now. */
@@ -248,13 +338,24 @@ export function setBinds(stored: unknown): void {
 
 /** Gives one command new keys. Returns the command that has them already, if any. */
 export function bind(command: Command, keys: string): Command | null {
-  const holder = commandFor(keys);
+  const holder = imageScope(command) ? imageCommandFor(keys) : commandFor(keys);
   if (holder && holder !== command) return holder;
   const standard = commands.find((one) => one.id === command)?.keys;
   if (keys === standard) delete changed[command];
   else changed[command] = keys;
   index();
   return null;
+}
+
+/** The keys that mean no keys: a command left without a bind. */
+export const NO_KEYS = "None";
+
+/** Gives one command keys without asking who has them: for a swap, or `NO_KEYS` to clear. */
+export function setKeys(command: Command, keys: string): void {
+  const standard = commands.find((one) => one.id === command)?.keys;
+  if (keys === standard) delete changed[command];
+  else changed[command] = keys;
+  index();
 }
 
 index();

@@ -80,6 +80,13 @@ export function desktopBridge(): Bridge | null {
         headers: { path: encodeURIComponent(path), width: String(width), height: String(height), copy: copy ? "1" : "0" },
       }),
     setVideoScene: (png, bitrate, dynamic = 0) => invoke("set_video_scene", png ?? new Uint8Array(0), { headers: { bitrate: String(bitrate), dynamic: String(dynamic) } }),
+    switchVideoScene: (scene) => invoke("switch_video_scene", { scene }),
+    cacheVideoScene: (id, hash, png, dynamic, layout) =>
+      invoke("cache_video_scene", png ?? new Uint8Array(0), {
+        headers: { id: encodeURIComponent(id), hash: encodeURIComponent(hash), dynamic: String(dynamic), layout: encodeURIComponent(JSON.stringify(layout)) },
+      }),
+    arrangeVideoScenes: (order, current) => invoke("arrange_video_scenes", { order, current }),
+    setSceneHotkeys: (keys) => invoke("set_scene_hotkeys", { keys }),
     // Raw RGBA as the body, the place in headers: no JSON, no PNG.
     updateVideoOverlay: (patch) =>
       invoke("update_video_overlay", patch.rgba, {
@@ -121,6 +128,8 @@ export function desktopBridge(): Bridge | null {
     pickMediaFiles: () => invoke("pick_media_files"),
     listMedia: (folder) => invoke("list_media", { folder }),
     probeMedia: (path) => invoke("probe_media", { path }),
+    splitSources: () => invoke("split_sources"),
+    splitImport: (path, width, height) => invoke("split_import", { path, width, height }),
     async sourceFrame(path, seconds, maxWidth) {
       const bytes = bytesOf(await invoke<unknown>("source_frame", { path, seconds, maxWidth }));
       if (!bytes || !bytes.byteLength) throw "The picture is empty";
@@ -166,6 +175,7 @@ export function desktopBridge(): Bridge | null {
     getAudioMix: () => invoke("get_audio_mix"),
     setAudioMix: (mix) => invoke("set_audio_mix", { mix: { sources: mix.sources } }),
     setAudioSourceLevel: (id, gainDb, muted, pan, solo) => invoke("set_audio_source_level", { id, gainDb, muted, pan, solo: solo ?? null }),
+    setAudioSourceEffects: (id, effects) => invoke("set_audio_source_effects", { id, effects }),
     setAudioMonitor: (on) => invoke("set_audio_monitor", { on }),
     quit: () => invoke("quit"),
     closeWindow: () => invoke("close_window"),

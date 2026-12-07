@@ -10,7 +10,7 @@ type Emit = <K extends keyof Events>(event: K, payload: Events[K]) => void;
 
 /** The mixer part of the demo bridge, and the hook that ends a recording. */
 export function demoMixer(emit: Emit): {
-  bridge: Pick<Bridge, "audioApps" | "getAudioMix" | "setAudioMix" | "setAudioSourceLevel" | "setAudioMonitor">;
+  bridge: Pick<Bridge, "audioApps" | "getAudioMix" | "setAudioMix" | "setAudioSourceLevel" | "setAudioSourceEffects" | "setAudioMonitor">;
   /** Called when a demo recording starts and stops: meters run while it records. */
   recording(mode: "audio" | "video", on: boolean): void;
   /** Sends the own-track files of a recording that just ended. */
@@ -115,6 +115,12 @@ export function demoMixer(emit: Emit): {
         }
         if (next.sources.length > 16) throw "A mix holds at most 16 sources";
         mix = { sources: next.sources.map((source) => ({ ...source })) };
+        keep();
+      },
+      async setAudioSourceEffects(id, effects) {
+        const source = mix.sources.find((one) => one.id === id);
+        if (!source) throw "That audio source is not in the mix";
+        source.effects = effects.map((effect) => ({ ...effect, params: { ...effect.params } }));
         keep();
       },
       async setAudioSourceLevel(id, gainDb, muted, pan, solo) {

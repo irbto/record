@@ -6,6 +6,7 @@
 // last time the list was drawn comes in with a short animation.
 
 import { dotIcons, lineIcons } from "./icons";
+import { dragSource, mediaRef } from "./media-drag";
 
 export type View = "list" | "details" | "thumbs";
 export const views: { view: View; label: string; icon: string }[] = [
@@ -44,6 +45,8 @@ export interface BrowserOptions {
    * arrow keys only move the focus, and Space selects.
    */
   selectOnMove?: boolean;
+  /** The list moves its files by the pointer itself, so its rows are no drag sources of their own. */
+  ownDrag?: boolean;
 }
 
 export interface Action {
@@ -456,6 +459,8 @@ export function renderBrowser(list: HTMLElement, options: BrowserOptions): void 
       else latest.select(item);
     });
     button.addEventListener("animationend", () => button.classList.remove("fresh"), { once: true });
+    // A file can be dragged to another panel: the tracks of the audio screen, for one.
+    if (!options.ownDrag) dragSource(button, () => [mediaRef(item.path, item.name)]);
     list.append(button);
   }
   markSelected(list, selected, selectionMoved);

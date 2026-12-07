@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>record</title>
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="editor.css">
 <link rel="stylesheet" href="screens.css">
@@ -13,6 +14,7 @@
 <link rel="stylesheet" href="audio-editor.css">
 <link rel="stylesheet" href="audio-mixer.css">
 <link rel="stylesheet" href="scene-editor.css">
+<link rel="stylesheet" href="layout.css">
 <link rel="stylesheet" href="dither.css">
 </head>
 <body>
@@ -41,6 +43,7 @@
     <div class="tb-right">
       <!-- What records now, and what happened. The panel lists each
            recording with its controls, and the recent events. -->
+      <button type="button" class="layout-toggle" id="layout-toggle" data-id="layout-toggle" aria-pressed="false" title="Edit layout: drag panels to dock, tab or float them" data-tauri-drag-region="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M6 9h8.5"/></svg><span>Layout</span></button>
       <div class="activity-wrap" data-tauri-drag-region="false">
         <button type="button" class="activity dither" id="activity" aria-haspopup="true" aria-controls="activity-panel" data-id="activity"><span id="activity-count"></span><span class="unseen" id="activity-unseen" hidden></span></button>
         <div class="panel popover" id="activity-panel" role="dialog" aria-label="Activity" hidden>
@@ -136,13 +139,11 @@
            the Effects popover of the toolbar. -->
       <div class="audio-main">
         <div id="aw"></div>
-        <div class="audio-grip" id="audio-grip" role="separator" aria-orientation="horizontal" aria-label="Resize the panel below the tracks" title="Drag to resize the panel below · double-click resets" tabindex="0"></div>
         <div class="panel cyan dock audio-bottom" id="audio-dock">
           <div class="dock-tabs" role="tablist" aria-label="Panels">
             <button type="button" role="tab" class="dock-tab" data-pane="recordings" title="The recordings: open one as the project, or import it as a track"><span class="tab-name">Files</span><span class="dock-count" id="audio-files-count"></span></button>
             <button type="button" role="tab" class="dock-tab green" data-pane="mixer" title="The mixer: the devices and programs a recording takes sound from, with their levels"><span class="tab-name">Mixer</span><span class="dock-count" id="audio-mixer-count"></span></button>
             <button type="button" role="tab" class="dock-tab cyan" data-pane="chain" title="The live effect chain of the focused track, with its automation"><span class="tab-name">Effects</span><span class="dock-count" id="aw-chain-count"></span></button>
-            <button type="button" role="tab" class="dock-tab" data-pane="levels" title="Levels of the recording, left and right"><span class="tab-name">Levels</span></button>
             <button type="button" role="tab" class="dock-tab amber" data-pane="history" title="The undo history: click a step to go back to it"><span class="tab-name">History</span></button>
             <button type="button" role="tab" class="dock-tab purple" data-pane="spectrum" title="Spectrum"><span class="tab-name">Spectrum</span></button>
           </div>
@@ -152,7 +153,6 @@
           </div>
           <div class="dock-pane mixer-pane" role="tabpanel" data-pane="mixer" id="audio-mixer"></div>
           <div class="dock-pane aw-chain-pane" role="tabpanel" data-pane="chain" id="aw-chain"></div>
-          <div class="dock-pane levels-pane" role="tabpanel" data-pane="levels"><canvas id="meters" title="Peak level with a held peak. Click to reset the held peaks and the clip lights."></canvas></div>
           <div class="dock-pane aw-history-pane" role="tabpanel" data-pane="history" id="aw-history"></div>
           <div class="dock-pane spectrum" role="tabpanel" data-pane="spectrum"><canvas id="spectrum"></canvas></div>
         </div>
@@ -193,7 +193,8 @@
            as the inspector, media pool and color pages of a finishing suite. -->
       <div class="panel side dock" id="dock">
         <div class="dock-tabs" role="tablist" aria-label="Panels">
-          <button type="button" role="tab" class="dock-tab live-only" data-pane="source" title="What the recording captures"><span class="tab-name">Source</span></button>
+          <button type="button" role="tab" class="dock-tab live-only cyan" data-pane="overview" title="Everything the next recording takes, each with a switch: the screen, overlays, windows as layers, and sound tracks"><span class="tab-name">Sources</span><span class="dock-count" id="overview-count"></span></button>
+          <button type="button" role="tab" class="dock-tab live-only" data-pane="source" title="The display or region the screen layer captures"><span class="tab-name">Capture</span></button>
           <button type="button" role="tab" class="dock-tab live-only" data-pane="layers" title="Text, pictures and shapes over the recording"><span class="tab-name">Layers</span><span class="dock-count" id="layers-count"></span></button>
           <button type="button" role="tab" class="dock-tab live-only" data-pane="output" title="Frame rate, quality and the file"><span class="tab-name">Output</span></button>
           <button type="button" role="tab" class="dock-tab edit-only" data-pane="inspector" title="Inspector"><span class="tab-name">Inspector</span></button>
@@ -201,10 +202,10 @@
           <button type="button" role="tab" class="dock-tab edit-only amber" data-pane="history" title="The undo history: click a step to go back to it"><span class="tab-name">History</span><span class="dock-count" id="v-history-count"></span></button>
         </div>
         <!-- The profile: a named set of output settings and layers. -->
-        <div class="profile-bar live-only" id="profile-bar"></div>
+        <div class="dock-pane live-only scroll" role="tabpanel" data-pane="overview"><div class="srcov" id="split-overview"></div></div>
         <div class="dock-pane live-only scroll" role="tabpanel" data-pane="source"><div class="source" id="sources"></div></div>
         <div class="dock-pane live-only layers" role="tabpanel" data-pane="layers" id="layers"></div>
-        <div class="dock-pane live-only scroll" role="tabpanel" data-pane="output"><div class="output" id="video-settings"></div></div>
+        <div class="dock-pane live-only scroll" role="tabpanel" data-pane="output"><div class="profile-bar" id="profile-bar"></div><div class="output" id="video-settings"></div></div>
         <div class="dock-pane edit-only fields" role="tabpanel" data-pane="inspector"><div class="body scroll" id="editor-fields"></div><div class="actions" id="editor-actions"></div></div>
         <div class="dock-pane browser" role="tabpanel" data-pane="media">
           <div class="dock-bar media-bar"><label class="dock-search"><svg class="line" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.3 10.3L14 14"/></svg><input type="search" id="video-search" placeholder="Search media" aria-label="Search media" spellcheck="false"></label><span class="dock-head" id="video-files-title">Media pool</span><div class="tools" id="video-tools"></div></div>
@@ -218,7 +219,6 @@
            headers beside the lane of clips. A take that records shows where
            it will land. -->
       <div class="panel purple timeline">
-        <span class="title" id="editor-range">Timeline</span>
         <div class="body">
           <div class="timeline-bar" id="editor-bar"></div>
           <div class="vt" id="vt">

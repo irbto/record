@@ -102,6 +102,22 @@ pub fn keyed_value(keys: &[Key], seconds: f64, plain: f64) -> f64 {
     })
 }
 
+/// The value of scale keys at a time: geometric between keys (in log space),
+/// so a zoom from a pixel to the whole frame moves at an even rate. A key at
+/// or below zero, or not finite, falls back to linear.
+#[must_use]
+pub fn keyed_scale(keys: &[Key], seconds: f64, plain: f64) -> f64 {
+    let times: Vec<(f64, Ease)> = keys.iter().map(|key| (key.at, key.ease)).collect();
+    segment(&times, seconds).map_or(plain, |(before, after, eased)| {
+        let (from, to) = (keys[before].value, keys[after].value);
+        if from > 0.0 && to > 0.0 && from.is_finite() && to.is_finite() {
+            (from.ln() + (to.ln() - from.ln()) * eased).exp()
+        } else {
+            from + (to - from) * eased
+        }
+    })
+}
+
 /// The level of keys at a time, from 0 to 1, and 1 without any.
 #[must_use]
 pub fn keyframe_level(keys: &[Key], seconds: f64) -> f64 {

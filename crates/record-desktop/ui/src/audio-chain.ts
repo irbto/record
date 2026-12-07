@@ -42,6 +42,8 @@ export interface ChainHost {
   snapFrame(frame: number): number;
   /** Opens the Effects page of the bottom panel. */
   openPanel(): void;
+  /** The selected stretch in seconds when one is selected on this track, else null. */
+  selection(track: number): { start: number; end: number } | null;
 }
 
 /** One open automation lane under a track. */
@@ -103,6 +105,7 @@ function keep(key: string, value: unknown): void {
 
 const ICON = {
   grip: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01"/></svg>',
+  back: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7.5 4L3.5 8l4 4"/></svg>',
   caret: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>',
   close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
   plus: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>',
@@ -124,7 +127,6 @@ let panel: HTMLElement | null = null;
 let countNode: HTMLElement | null = null;
 /** The chain being dragged, before its commit; else the chain of the document. */
 const drafts = new Map<number, TrackEffect[]>();
-const expanded = new Set<string>(store<string[]>("record.aw.fxOpen", []));
 const lanes = new Map<number, Lane[]>();
 /** Where each track's processed sound waits for the engine: from this second on. */
 const pending = new Map<number, number>();
@@ -271,9 +273,12 @@ export function addEffect(track: number, effect: string, params?: ParamValues): 
   if (!info) return;
   if (info.mode === "render") return host.toast(`${info.name} only applies once, from the Effect menu`, "bad");
   const fx: TrackEffect = { id: `fx${Date.now().toString(36)}${nextFx++}`, effect, enabled: true, params: { ...defaults(info), ...(params ?? {}) }, mix: 1 };
-  expanded.add(fx.id);
-  keep("record.aw.fxOpen", [...expanded]);
-  shownTrack = track;
+  // With a selection on this track, the effect works only there.
+  const span = host.selection(track);
+  if (span) fx.range = span;
+  // The new effect opens on its own page.
+  nav.track = navFocus = track;
+  nav.fx = opening = fx.id;
   host.setFocus(track);
   void change(track, `Add ${info.name}`, (chain) => chain.push(fx));
   if (host.bridge.demo && !demoLiveEffects.has(effect)) host.toast(`${info.name} runs in the desktop app; in the preview it passes the sound through`);
@@ -711,41 +716,85 @@ export function tick(): void {
   syncControls();
 }
 
-function chainCount(track: AudioTrackInfo): number {
-  return (track.effects ?? []).length;
+// The panel is a small menu of three pages: every track ("Effects"), the
+// chain of one track, and the settings of one effect. Breadcrumbs at the top
+// lead back up.
+
+/** Where the panel is: the list of tracks (track null), a track's chain (fx null), or one effect. */
+const nav: { track: number | null; fx: string | null } = { track: null, fx: null };
+/** The focus the panel last saw: a new focus moves an open chain to that track. */
+let navFocus: number | null = null;
+/** An effect just added: shown even before the document has it. */
+let opening: string | null = null;
+/** The key handler of each number bar. */
+const barKeys = new WeakMap<Element, (event: KeyboardEvent) => void>();
+
+/** Goes to a page of the panel. */
+function go(track: number | null, fx: string | null = null): void {
+  nav.track = track;
+  nav.fx = track === null ? null : fx;
+  if (track !== null) {
+    navFocus = track;
+    if (host.focusTrack() !== track) host.setFocus(track);
+  }
+  renderPanel();
+  panel?.querySelector<HTMLElement>(".aw-fxnav-list")?.scrollTo({ top: 0 });
 }
 
-/** Builds the panel for the focused audio track. Not while a control is held. */
+const fxName = (fx: TrackEffect) => infoOf(fx.effect)?.name ?? fx.effect;
+
+/** Builds the page of the panel it is on. Not while a control is held or a value is typed. */
 export function renderPanel(): void {
   if (!panel || held) return;
+  if (document.activeElement?.classList.contains("aw-pbar-input") && panel.contains(document.activeElement)) return;
   const tracks = host.tracks();
-  const focus = trackOf(host.focusTrack());
-  if (shownTrack === null || !tracks.some((t) => t.id === shownTrack) || (focus && focus.id !== shownTrack)) shownTrack = focus?.id ?? tracks[0]?.id ?? null;
-  const track = trackOf(shownTrack);
-  if (countNode) countNode.textContent = track && chainCount(track) ? String(chainCount(track)) : "";
+  // A new focus moves an open chain along; the list of tracks stays put.
+  const focus = host.focusTrack();
+  if (focus !== navFocus) {
+    navFocus = focus;
+    if (nav.track !== null && focus !== null && focus !== nav.track && tracks.some((t) => t.id === focus)) {
+      nav.track = focus;
+      nav.fx = null;
+    }
+  }
+  // What went away falls back to the page above it.
+  if (nav.track !== null && !tracks.some((t) => t.id === nav.track)) nav.track = nav.fx = null;
+  const track = trackOf(nav.track);
+  let fx = track && nav.fx !== null ? chainOf(track.id).find((one) => one.id === nav.fx) : undefined;
+  if (fx && fx.id === opening) opening = null;
+  if (track && nav.fx !== null && !fx && nav.fx !== opening) nav.fx = null;
+  if (!track) fx = undefined;
+  shownTrack = track?.id ?? null;
+  const total = tracks.reduce((sum, t) => sum + chainOf(t.id).length, 0);
+  if (countNode) countNode.textContent = total ? String(total) : "";
   controls.clear();
   panel.replaceChildren();
 
-  const head = el("div", "aw-chain-head");
-  const pick = el("select", "aw-select");
-  pick.setAttribute("aria-label", "Track");
-  for (const t of tracks) {
-    const option = el("option", "", `${t.name}${chainCount(t) ? ` · ${chainCount(t)} fx` : ""}`);
-    option.value = String(t.id);
-    pick.append(option);
-  }
-  if (track) pick.value = String(track.id);
-  pick.disabled = !tracks.length;
-  pick.addEventListener("change", () => {
-    shownTrack = Number(pick.value);
-    host.setFocus(shownTrack);
-    renderPanel();
-  });
-  const add = btn("aw-chain-add", `${ICON.plus}<span>Add effect</span>`, "Add a live effect to this track's chain", (event) => {
-    if (!track) return host.toast("Record, import or generate a track first", "bad");
-    popMenu(event.currentTarget as HTMLElement, addMenu(track.id));
-  });
-  add.disabled = !track;
+  // The head: back, the path, and the two toggles.
+  const head = el("div", "aw-fxnav-head");
+  const back = btn("aw-fxnav-back", ICON.back, fx ? "Back to the chain" : "Back to all tracks", () => (fx && track ? go(track.id) : go(null)));
+  back.disabled = !track;
+  const crumbs = el("nav", "aw-crumbs");
+  crumbs.setAttribute("aria-label", "Where you are");
+  const crumb = (text: string, open: (() => void) | null) => {
+    if (crumbs.childElementCount) {
+      const sep = el("span", "aw-crumb-sep");
+      sep.innerHTML = ICON.caret;
+      crumbs.append(sep);
+    }
+    if (!open) {
+      const here = el("span", "aw-crumb here", text);
+      here.setAttribute("aria-current", "page");
+      crumbs.append(here);
+      return;
+    }
+    const node = btn("aw-crumb", "", "", open);
+    node.textContent = text;
+    crumbs.append(node);
+  };
+  crumb("Effects", track ? () => go(null) : null);
+  if (track) crumb(track.name, fx ? () => go(track.id) : null);
+  if (track && nav.fx !== null) crumb(fx ? fxName(fx) : "…", null);
   const processed = btn(`aw-fxtoggle processed${showProcessed ? " on dither" : ""}`, `${showProcessed ? ICON.wave : ICON.waveRaw}<span>Processed</span>`, "Show the waveform after the effect chain, or the raw audio", () => {
     showProcessed = !showProcessed;
     keep("record.aw.processed", showProcessed);
@@ -758,15 +807,48 @@ export function renderPanel(): void {
     renderPanel();
   });
   write.setAttribute("aria-pressed", String(writeMode));
-  head.append(pick, add, el("span", "aw-spacer"), processed, write);
+  head.append(back, crumbs, processed, write);
   panel.append(head);
 
-  const list = el("div", "aw-chain-list");
+  const list = el("div", "aw-fxnav-list");
   panel.append(list);
-  if (!track) {
+  if (!track) return tracksPage(list, tracks);
+  if (!fx) return chainPage(list, track);
+  effectPage(list, track.id, fx);
+}
+
+/** Page 1: every audio track, with what its chain holds. */
+function tracksPage(list: HTMLElement, tracks: AudioTrackInfo[]): void {
+  if (!tracks.length) {
     list.append(el("p", "aw-chain-empty", "No audio track yet. Record, import or generate one, then add effects to it here."));
     return;
   }
+  const focus = host.focusTrack();
+  for (const t of tracks) {
+    const chain = chainOf(t.id);
+    const off = chain.filter((one) => !one.enabled).length;
+    const row = btn(`aw-nav-row track${t.id === focus ? " focus" : ""}`, "", "", () => go(t.id));
+    row.title = `Open the effects of ${t.name}`;
+    const main = el("span", "aw-nav-main");
+    const sub = el("span", "aw-nav-sub");
+    if (!chain.length) sub.textContent = "No effects";
+    chain.forEach((one, index) => {
+      if (index) sub.append(" · ");
+      sub.append(el("span", one.enabled ? "" : "off", fxName(one)));
+    });
+    main.append(el("span", "aw-nav-name", t.name), sub);
+    const meta = el("span", "aw-nav-meta");
+    meta.append(el("span", `aw-nav-chip${chain.length ? " lit" : ""}`, `${chain.length} fx`));
+    if (off) meta.append(el("span", "aw-nav-chip muted", `${off} off`));
+    const caret = el("span", "aw-nav-caret");
+    caret.innerHTML = ICON.caret;
+    row.append(main, meta, caret);
+    list.append(row);
+  }
+}
+
+/** Page 2: the chain of one track, an effect a row. */
+function chainPage(list: HTMLElement, track: AudioTrackInfo): void {
   const chain = chainOf(track.id);
   if (!chain.length) {
     const empty = el("div", "aw-chain-empty");
@@ -775,52 +857,111 @@ export function renderPanel(): void {
       el("span", "", "Effects here run live as it plays and leave the audio as it is. Every number can be keyframed with its ◆ button."),
     );
     list.append(empty);
-    return;
   }
-  chain.forEach((fx, index) => list.append(card(track.id, fx, index)));
+  chain.forEach((fx, index) => list.append(fxRow(track.id, fx, index)));
+  const add = btn("aw-nav-add dither", `${ICON.plus}<span>Add effect</span>`, "Add a live effect to this track's chain", (event) => popMenu(event.currentTarget as HTMLElement, addMenu(track.id)));
+  list.append(add);
 }
 
-function card(track: number, fx: TrackEffect, index: number): HTMLElement {
-  const info = infoOf(fx.effect);
-  const open = expanded.has(fx.id);
-  const node = el("div", `aw-fx-card${fx.enabled ? "" : " off"}${open ? " open" : ""}`);
-  node.dataset.fx = fx.id;
-  const row = el("div", "aw-fx-row");
-  const grip = el("span", "aw-fx-grip");
-  grip.innerHTML = ICON.grip;
-  grip.title = "Drag to reorder";
+function powerSwitch(track: number, fx: TrackEffect): HTMLButtonElement {
   const power = btn(`aw-switch small${fx.enabled ? " on" : ""}`, "", fx.enabled ? "Bypass this effect" : "Turn this effect on", () =>
-    void change(track, `${fx.enabled ? "Bypass" : "Enable"} ${info?.name ?? fx.effect}`, (chain) => {
+    void change(track, `${fx.enabled ? "Bypass" : "Enable"} ${fxName(fx)}`, (chain) => {
       const one = chain.find((f) => f.id === fx.id);
       if (one) one.enabled = !one.enabled;
     }),
   );
   power.setAttribute("role", "switch");
   power.setAttribute("aria-checked", String(fx.enabled));
-  const title = btn("aw-fx-title", `${ICON.caret}<span></span>`, open ? "Fold the settings" : "Show the settings", () => {
-    if (expanded.has(fx.id)) expanded.delete(fx.id);
-    else expanded.add(fx.id);
-    keep("record.aw.fxOpen", [...expanded]);
-    renderPanel();
-  });
-  title.querySelector("span")!.textContent = `${index + 1}. ${info?.name ?? fx.effect}`;
-  const automatedCount = Object.values(fx.automation ?? {}).filter((keys) => keys.length).length;
-  const badges = el("span", "aw-fx-badges");
-  if (automatedCount) badges.append(el("span", "aw-fx-badge", `◆ ${automatedCount}`));
-  if (host.bridge.demo && !demoLiveEffects.has(fx.effect)) badges.append(el("span", "aw-fx-badge muted", "desktop"));
-  const remove = btn("aw-icon small", ICON.close, "Remove from the chain", () =>
-    void change(track, `Remove ${info?.name ?? fx.effect}`, (chain) => {
+  return power;
+}
+
+function removeButton(track: number, fx: TrackEffect): HTMLButtonElement {
+  return btn("aw-icon small aw-nav-remove", ICON.close, "Remove from the chain", () =>
+    void change(track, `Remove ${fxName(fx)}`, (chain) => {
       const at = chain.findIndex((f) => f.id === fx.id);
       if (at >= 0) chain.splice(at, 1);
     }),
   );
-  // The mix sits in the row, as a small slider with its own keyframes.
-  const mixValues: ParamValues = { mix: Math.round(fx.mix * 100) };
-  const mix = paramControl(MIX, mixValues, () => onControl(track, fx.id, "mix", Number(mixValues.mix) / 100, "Mix"));
-  mix.root.classList.add("aw-fx-mix");
-  controls.set(`${fx.id}:mix`, { control: mix, spec: specOf(fx, "mix")! });
-  row.append(grip, power, title, badges, mix.root, laneButton(track, fx, "mix"), remove);
-  node.append(row);
+}
+
+function badgesOf(fx: TrackEffect): HTMLElement {
+  const automatedCount = Object.values(fx.automation ?? {}).filter((keys) => keys.length).length;
+  const badges = el("span", "aw-fx-badges");
+  if (automatedCount) badges.append(el("span", "aw-fx-badge", `◆ ${automatedCount}`));
+  if (host.bridge.demo && !demoLiveEffects.has(fx.effect)) badges.append(el("span", "aw-fx-badge muted", "desktop"));
+  return badges;
+}
+
+/** One effect of a chain: on/off, its name (opens it), the mix, remove; drag the grip to reorder. */
+// ---------------------------------------------------------------- where an effect works
+
+/** Seconds as m:ss.mmm. */
+function at(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(3).padStart(6, "0")}`;
+}
+
+/** A small tag on a chain row: the whole track, or the stretch it works on. */
+function rangeChip(fx: TrackEffect): HTMLElement {
+  const chip = el("span", `aw-fx-range${fx.range ? " part" : ""}`, fx.range ? `${at(fx.range.start)}–${at(fx.range.end)}` : "Whole track");
+  chip.title = fx.range ? `Works from ${at(fx.range.start)} to ${at(fx.range.end)}; outside it the sound passes untouched` : "Works on the whole track";
+  return chip;
+}
+
+/** On an effect page: where it works, with a picture of the stretch on the track and ways to change it. */
+function rangeBox(track: number, fx: TrackEffect): HTMLElement {
+  const box = el("div", "aw-fx-where");
+  const head = el("div", "aw-fx-where-head");
+  head.append(el("span", "aw-fx-where-label", "Applies to"), el("strong", "", fx.range ? `${at(fx.range.start)} – ${at(fx.range.end)}` : "The whole track"));
+  if (fx.range) head.append(el("span", "aw-fx-where-len", `${(fx.range.end - fx.range.start).toFixed(3)} s`));
+  // A map of the track with the stretch lit.
+  const length = (host.tracks().find((t) => t.id === track)?.frames ?? 0) / host.rate();
+  const map = el("div", "aw-fx-where-map");
+  const lit = el("i");
+  const start = fx.range && length ? fx.range.start / length : 0;
+  const end = fx.range && length ? Math.min(1, fx.range.end / length) : 1;
+  lit.style.left = `${start * 100}%`;
+  lit.style.width = `${Math.max(0.5, (end - start) * 100)}%`;
+  map.append(lit);
+  const actions = el("div", "aw-fx-where-actions");
+  const span = host.selection(track);
+  const use = btn("aw-chip-btn", "Use the selection", span ? `Work only on ${at(span.start)} – ${at(span.end)}` : "Select a stretch on this track first", () => {
+    if (!span) return host.toast("Select a stretch on this track first");
+    void change(track, `${fxName(fx)}: applies to the selection`, (chain) => {
+      const one = chain.find((f) => f.id === fx.id);
+      if (one) one.range = { ...span };
+    }, span.start);
+  });
+  use.classList.toggle("dim", !span);
+  const whole = btn("aw-chip-btn", "Whole track", "Work on the whole track", () => {
+    void change(track, `${fxName(fx)}: applies to the whole track`, (chain) => {
+      const one = chain.find((f) => f.id === fx.id);
+      if (one) delete one.range;
+    });
+  });
+  whole.disabled = !fx.range;
+  actions.append(use, whole);
+  box.append(head, map, actions);
+  return box;
+}
+
+function fxRow(track: number, fx: TrackEffect, index: number): HTMLElement {
+  const node = el("div", `aw-nav-row fx${fx.enabled ? "" : " off"}`);
+  node.dataset.fx = fx.id;
+  const grip = el("span", "aw-fx-grip");
+  grip.innerHTML = ICON.grip;
+  grip.title = "Drag to reorder";
+  const name = btn("aw-nav-open", "", `Open the settings of ${fxName(fx)}`, () => go(track, fx.id));
+  name.append(el("span", "aw-nav-index", String(index + 1)), el("span", "aw-nav-name", fxName(fx)));
+  const caret = el("span", "aw-nav-caret");
+  caret.innerHTML = ICON.caret;
+  node.append(grip, powerSwitch(track, fx), name, rangeChip(fx), badgesOf(fx), numberBar(track, fx, "mix", MIX, true), removeButton(track, fx), caret);
+  // The rest of the row opens the effect too.
+  node.addEventListener("click", (event) => {
+    if ((event.target as Element).closest("button, input, [role=slider], .aw-fx-grip, .aw-pbar-value")) return;
+    go(track, fx.id);
+  });
 
   // Reorder by dragging the grip.
   grip.addEventListener("pointerdown", () => (node.draggable = true));
@@ -850,23 +991,181 @@ function card(track: number, fx: TrackEffect, index: number): HTMLElement {
       chain.splice(to < 0 ? chain.length : to, 0, moved!);
     });
   });
+  return node;
+}
 
-  if (open && info) {
-    const params = el("div", "aw-fx-params");
+/** Page 3: the settings of one effect. */
+function effectPage(list: HTMLElement, track: number, fx: TrackEffect): void {
+  const info = infoOf(fx.effect);
+  const sheet = el("div", `aw-fxsheet${fx.enabled ? "" : " off"}`);
+  const top = el("div", "aw-fxsheet-head");
+  top.append(powerSwitch(track, fx), el("strong", "aw-fxsheet-name", fxName(fx)), badgesOf(fx), el("span", "aw-spacer"), removeButton(track, fx));
+  sheet.append(top);
+  if (info?.about) sheet.append(el("p", "aw-fxsheet-about", info.about));
+  sheet.append(rangeBox(track, fx));
+  const params = el("div", "aw-fxp");
+  params.append(numberBar(track, fx, "mix", MIX));
+  if (info) {
     const values: ParamValues = { ...defaults(info), ...fx.params };
     for (const param of info.params) {
       const key = param.key;
-      const control = paramControl(param, values, () => onControl(track, fx.id, key, values[key]!, param.label));
       if (param.kind === "number") {
-        control.root.append(laneButton(track, fx, key));
-        controls.set(`${fx.id}:${key}`, { control, spec: specOf(fx, key)! });
+        params.append(numberBar(track, fx, key, param));
+        continue;
       }
+      const control = paramControl(param, values, () => onControl(track, fx.id, key, values[key]!, param.label));
       params.append(control.root);
     }
-    if (!info.params.length) params.append(el("p", "aw-chain-note", "No settings."));
-    node.append(params);
+    if (!info.params.length) params.append(el("p", "aw-chain-note", "No settings besides the mix."));
   }
-  return node;
+  sheet.append(params);
+  list.append(sheet);
+}
+
+/**
+ * A number parameter as a bar: the label, a filled track to drag or click
+ * (Shift for fine), the value (double-click to type one), and its ◆ button.
+ * Double-click the track for the default; arrow keys step, Page keys leap.
+ * Values are as shown (the mix in %); onControl gets them as stored.
+ */
+function numberBar(track: number, fx: TrackEffect, key: string, param: Param, compact = false): HTMLElement {
+  const spec = specOf(fx, key)!;
+  const scale = spec.scale;
+  const low = spec.min * scale;
+  const high = spec.max * scale;
+  const step = spec.step * scale;
+  const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  const round = (v: number) => Number(clamp(Math.round(v / step) * step, low, high).toFixed(decimals));
+  const toN = (shown: number) => norm(spec, shown / scale);
+  const fromN = (n: number) => denorm(spec, n) * scale;
+  const fallback = key === "mix" ? 100 : Number(param.default);
+  let value = round(valueAt(fx, key, host.playSeconds()) * scale);
+  let editing = false;
+  let drag: { id: number; x: number; n: number } | null = null;
+
+  const row = el("div", `aw-pbar-row${compact ? " compact" : ""}`);
+  if (param.hint) row.title = param.hint;
+  const bar = el("div", "aw-pbar");
+  bar.tabIndex = 0;
+  bar.setAttribute("role", "slider");
+  bar.setAttribute("aria-label", param.label);
+  bar.setAttribute("aria-valuemin", String(low));
+  bar.setAttribute("aria-valuemax", String(high));
+  const fill = el("div", "aw-pbar-fill dither");
+  bar.append(fill);
+  const text = el("span", "aw-pbar-value");
+  text.title = "Double-click to type a value";
+
+  const paint = () => {
+    const shown = format(spec, value / scale);
+    fill.style.width = `${(toN(value) * 100).toFixed(2)}%`;
+    text.textContent = shown;
+    bar.setAttribute("aria-valuenow", String(value));
+    bar.setAttribute("aria-valuetext", shown);
+  };
+  const emit = (v: number) => {
+    const next = round(v);
+    if (next === value) return;
+    value = next;
+    paint();
+    onControl(track, fx.id, key, value / scale, param.label);
+  };
+  const nAt = (clientX: number) => {
+    const rect = bar.getBoundingClientRect();
+    return clamp((clientX - rect.left) / (rect.width || 1), 0, 1);
+  };
+
+  bar.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    bar.focus({ preventScroll: true });
+    held = true;
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("held");
+    // A press sets the value where it lands; with Shift it only nudges from where it is.
+    drag = { id: event.pointerId, x: event.clientX, n: event.shiftKey ? toN(value) : nAt(event.clientX) };
+    if (!event.shiftKey) emit(fromN(drag.n));
+  });
+  bar.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const width = bar.getBoundingClientRect().width || 1;
+    drag.n = event.shiftKey ? clamp(drag.n + ((event.clientX - drag.x) / width) * 0.1, 0, 1) : nAt(event.clientX);
+    drag.x = event.clientX;
+    emit(fromN(drag.n));
+  });
+  const end = (event: PointerEvent) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    held = false;
+    bar.classList.remove("held");
+  };
+  bar.addEventListener("pointerup", end);
+  bar.addEventListener("pointercancel", end);
+  bar.addEventListener("lostpointercapture", end);
+  bar.addEventListener("dblclick", () => emit(fallback));
+  // Keys come through the window before the workspace's hotkeys (see setupChain).
+  barKeys.set(bar, (event) => {
+    const up = ["ArrowRight", "ArrowUp", "PageUp"].includes(event.key);
+    const down = ["ArrowLeft", "ArrowDown", "PageDown"].includes(event.key);
+    if (up || down) {
+      const amount = event.key.startsWith("Page") ? 0.1 : event.shiftKey ? 0.002 : 0.01;
+      const dir = up ? 1 : -1;
+      let next = round(fromN(toN(value) + dir * amount));
+      if (next === value) next = round(value + dir * step);
+      emit(next);
+    } else if (event.key === "Home") emit(low);
+    else if (event.key === "End") emit(high);
+    else if (event.key === "Enter") startEdit();
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  // Typing a value: "1200", "1.2k", "-6".
+  const startEdit = () => {
+    if (editing) return;
+    editing = true;
+    const input = el("input", "aw-pbar-input");
+    input.type = "text";
+    input.value = String(value);
+    input.setAttribute("aria-label", `${param.label}${param.unit ? ` in ${param.unit}` : ""}`);
+    text.replaceWith(input);
+    input.focus();
+    input.select();
+    const finish = (apply: boolean, refocus = false) => {
+      if (!editing) return;
+      editing = false;
+      const match = /^\s*(-?\d*\.?\d+)\s*(k)?/i.exec(input.value);
+      input.replaceWith(text);
+      if (apply && match) emit(Number(match[1]) * (match[2] ? 1000 : 1));
+      paint();
+      if (refocus) bar.focus({ preventScroll: true });
+    };
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") finish(true, true);
+      else if (event.key === "Escape") finish(false, true);
+    });
+    input.addEventListener("blur", () => finish(true));
+  };
+  text.addEventListener("dblclick", startEdit);
+
+  if (!compact) row.append(el("span", "aw-pbar-label", param.label));
+  row.append(bar, text, laneButton(track, fx, key));
+  paint();
+  const control: Control = {
+    param,
+    root: row,
+    set: (raw) => {
+      if (drag || editing) return;
+      const next = round(Number(raw));
+      if (next === value) return;
+      value = next;
+      paint();
+    },
+  };
+  controls.set(`${fx.id}:${key}`, { control, spec });
+  return row;
 }
 
 /** The ◆ button of a parameter: opens its lane; lit when it has keyframes. */
@@ -921,6 +1220,16 @@ export function setupChain(chainHost: ChainHost, element: HTMLElement, count: HT
   countNode = count;
   // A pointer held anywhere in the panel holds the commit back until it lets go.
   element.addEventListener("pointerdown", () => (held = true), true);
+  // A focused bar takes its keys (arrows, Home, End, Enter) before the workspace's hotkeys,
+  // which listen on the window too but are added after this.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const run = event.target instanceof Element ? barKeys.get(event.target) : undefined;
+      if (run && !event.defaultPrevented) run(event);
+    },
+    true,
+  );
   window.addEventListener("pointerup", () => {
     if (held && !document.querySelector(".aw-auto-lane canvas:active")) held = false;
   });
@@ -944,8 +1253,7 @@ export function chainChanged(): void {
 
 /** Shows a track's chain in the panel. */
 export function showChain(track: number): void {
-  shownTrack = track;
-  renderPanel();
+  go(track);
   host.openPanel();
 }
 

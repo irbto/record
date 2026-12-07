@@ -345,7 +345,9 @@ fn run_clock(
     stop: &AtomicBool,
 ) -> Result<Vec<TrackFile>> {
     let rate = options.rate;
-    let mut mixer = Mixer::new(ids.to_vec());
+    let mut mixer = Mixer::with_rate(ids.to_vec(), rate);
+    // No generation yet: the first tick takes every chain.
+    let mut effects_seen = u64::MAX;
     let mut inputs = vec![Vec::new(); rings.len()];
     let started = Instant::now();
     let mut mixed = 0_u64;
@@ -371,6 +373,14 @@ fn run_clock(
             ring.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .pull(frames, input);
+        }
+        // Insert effects change seldom; the chains rebuild only after a change
+        // and keep the state of every effect that stays.
+        if let Some((generation, lists)) = options.controls.effects_since(effects_seen, ids) {
+            effects_seen = generation;
+            for (index, list) in lists.iter().enumerate() {
+                mixer.set_effects(index, list);
+            }
         }
         let levels = options.controls.levels(ids);
         let mut block = mixer.mix(&inputs, &levels, frames);
@@ -732,15 +742,15 @@ fn process_client(pid: u32, include: bool, rate: u32) -> Result<ClientParts> {
 
 /// One running process.
 #[derive(Clone, Debug)]
-struct ProcessEntry {
+pub(crate) struct ProcessEntry {
     /// Parent process id.
-    parent: u32,
+    pub(crate) parent: u32,
     /// Executable file name.
-    exe: String,
+    pub(crate) exe: String,
 }
 
 /// Lists every running process.
-fn processes() -> HashMap<u32, ProcessEntry> {
+pub(crate) fn processes() -> HashMap<u32, ProcessEntry> {
     let mut map = HashMap::new();
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return map;
@@ -1145,6 +1155,7 @@ mod tests {
             name: id.into(),
             level: SourceLevel::default(),
             own_track: true,
+            effects: Vec::new(),
         };
         // Set RECORD_TEST_APP to an executable that has an audio session.
         let app = std::env::var("RECORD_TEST_APP").unwrap_or_else(|_| "firefox.exe".into());

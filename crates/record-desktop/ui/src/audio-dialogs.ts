@@ -5,6 +5,7 @@
 // the track headers; and a confirm box. They sit in the page under the
 // title bar, which stays usable.
 
+import { confirmDialog } from "./confirm";
 import { biquad, chainDb, type Biquad, type BiquadType } from "./audio-dsp";
 import { defaults, type CurvePoint, type EffectInfo, type Param, type ParamValues } from "./audio-effects";
 import type { MenuEntry } from "./menu";
@@ -116,23 +117,40 @@ function modal(title: string, tone: string, wide = false): { shade: HTMLElement;
 
 /** Asks one question. Answers the id of the chosen button, or null when closed. */
 export function confirmBox(text: string, choices: { id: string; label: string; tone?: string }[], title = "Audio"): Promise<string | null> {
-  return new Promise((resolve) => {
-    const box = modal(title, "cyan");
-    box.panel.classList.add("small");
-    for (const line of text.split("\n")) box.body.append(el("p", "aw-dialog-text", line));
-    let answered = false;
-    box.onClose(() => !answered && resolve(null));
-    for (const choice of choices) {
-      box.foot.append(
-        btn(`aw-btn ${choice.tone ?? ""}`, choice.label, "", () => {
-          answered = true;
-          box.close();
-          resolve(choice.id);
-        }),
-      );
-    }
-    (box.foot.lastElementChild as HTMLButtonElement | null)?.focus();
-  });
+  const [body, ...rest] = text.split("\n");
+  return confirmDialog({ title, body, detail: rest.join("\n") || undefined, choices });
+}
+
+/**
+ * Asks one question over a list of what it touches, with an optional checkbox
+ * (checked at first). Answers the chosen button and the state of the box, or
+ * null when closed.
+ */
+export async function confirmWithCheck(
+  text: string,
+  items: string[],
+  check: string | null,
+  choices: { id: string; label: string; tone?: string }[],
+  title = "Audio",
+): Promise<{ id: string; checked: boolean } | null> {
+  const extra = el("div", "cf-extra");
+  if (items.length) {
+    const list = el("ul", "cf-list");
+    for (const item of items) list.append(el("li", "", item));
+    extra.append(list);
+  }
+  let input: HTMLInputElement | null = null;
+  if (check) {
+    const label = el("label", "cf-check");
+    input = el("input");
+    input.type = "checkbox";
+    input.checked = true;
+    label.append(input, el("span", "", check));
+    extra.append(label);
+  }
+  const [body, ...rest] = text.split("\n");
+  const id = await confirmDialog({ title, body, detail: rest.join("\n") || undefined, choices, extra: extra.childElementCount ? extra : undefined });
+  return id === null ? null : { id, checked: input?.checked ?? false };
 }
 
 // ---------------------------------------------------------------- presets

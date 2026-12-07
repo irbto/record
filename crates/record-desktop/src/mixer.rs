@@ -20,7 +20,10 @@ use record_core::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::commands::lock;
+use crate::{
+    audio_live::{TrackEffectInfo, chain_from, chain_info},
+    commands::lock,
+};
 
 /// Event that carries mixer meters and the own-track files of a recording.
 pub const MIXER_EVENT: &str = "mixer";
@@ -32,7 +35,7 @@ const DEVICE_SETTING: &str = "desktop-audio-device.txt";
 const MAX_SOURCES: usize = 16;
 
 /// One source as the interface and the settings file see it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSource {
     /// Stable id chosen by the interface.
@@ -60,10 +63,13 @@ pub struct AudioSource {
     /// Also writes the source to its own file.
     #[serde(default)]
     pub own_track: bool,
+    /// Insert effects, as `TrackEffect` of `types.ts`; they run live.
+    #[serde(default)]
+    pub effects: Vec<TrackEffectInfo>,
 }
 
 /// The mix as the interface and the settings file see it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioMix {
     /// Sources in strip order.
@@ -164,6 +170,8 @@ impl AudioSource {
             }
             .clamped(),
             own_track: self.own_track,
+            effects: chain_from(self.effects.clone())
+                .map_err(|error| format!("{}: {error}", self.name))?,
         })
     }
 
@@ -179,6 +187,7 @@ impl AudioSource {
             solo: source.level.solo,
             pan: source.level.pan,
             own_track: source.own_track,
+            effects: chain_info(&source.effects),
         }
     }
 }
@@ -369,11 +378,19 @@ pub fn select_sources(plan: &MixPlan, ids: &[String]) -> Result<MixPlan, String>
         .map(String::as_str)
         .collect();
     if !unknown.is_empty() {
-        let known: Vec<&str> = plan.sources.iter().map(|source| source.id.as_str()).collect();
+        let known: Vec<&str> = plan
+            .sources
+            .iter()
+            .map(|source| source.id.as_str())
+            .collect();
         return Err(format!(
             "No mixer source has the id {}. The mix has: {}",
             unknown.join(", "),
-            if known.is_empty() { "no sources".to_owned() } else { known.join(", ") }
+            if known.is_empty() {
+                "no sources".to_owned()
+            } else {
+                known.join(", ")
+            }
         ));
     }
     let mut sources: Vec<MixSource> = plan
@@ -500,6 +517,30 @@ pub fn set_audio_source_level(
     write_setting(MIX_SETTING, &text)
 }
 
+/// Changes the insert effects of one source. Running recordings and the
+/// meters take them at once; an effect that keeps its id keeps its state,
+/// so a turned knob does not cut a reverb tail.
+#[tauri::command(async)]
+pub fn set_audio_source_effects(
+    state: State<'_, MixerState>,
+    id: &str,
+    effects: Vec<TrackEffectInfo>,
+) -> Result<(), String> {
+    let chain = chain_from(effects)?;
+    let mut plan = lock(&state.plan);
+    let source = plan
+        .sources
+        .iter_mut()
+        .find(|source| source.id == id)
+        .ok_or_else(|| "That audio source is not in the mix".to_owned())?;
+    source.effects = chain.clone();
+    state.controls.set_effects(id, chain);
+    let text =
+        serde_json::to_string(&AudioMix::from_plan(&plan)).map_err(|error| error.to_string())?;
+    drop(plan);
+    write_setting(MIX_SETTING, &text)
+}
+
 /// Turns the meter-only mix on or off. The interface turns it on while
 /// the mixer is on screen, so levels move before a recording starts.
 #[tauri::command(async)]
@@ -538,6 +579,7 @@ mod tests {
             solo: false,
             pan: 0.25,
             own_track: true,
+            effects: Vec::new(),
         }
     }
 
@@ -564,7 +606,27 @@ mod tests {
         assert_eq!(plan.sources[2].kind, SourceKind::App);
         assert_eq!(plan.sources[2].target.as_deref(), Some("Spotify.exe"));
         let again = AudioMix::from_plan(&plan);
-        assert_eq!(again.sources, mix.sources);
+        let text = |sources: &[AudioSource]| serde_json::to_string(sources).unwrap();
+        assert_eq!(text(&again.sources), text(&mix.sources));
+    }
+
+    #[test]
+    fn insert_effects_round_trip_and_bad_ones_are_refused() {
+        let json = r#"{"sources":[{"id":"mic","kind":"input","name":"Mic","effects":[{"id":"e1","effect":"invert","enabled":false,"params":{},"mix":0.5}]}]}"#;
+        let mix: AudioMix = serde_json::from_str(json).unwrap();
+        let plan = mix.to_plan().unwrap();
+        let effect = &plan.sources[0].effects[0];
+        assert_eq!(effect.kind(), "invert");
+        assert!(!effect.enabled);
+        assert!((effect.mix - 0.5).abs() < 1e-9);
+        let back = serde_json::to_string(&AudioMix::from_plan(&plan)).unwrap();
+        assert!(
+            back.contains(r#""effect":"invert""#) && back.contains(r#""enabled":false"#),
+            "{back}"
+        );
+        let unknown = json.replace("invert", "noSuchEffect");
+        let mix: AudioMix = serde_json::from_str(&unknown).unwrap();
+        assert!(mix.to_plan().is_err());
     }
 
     #[test]
@@ -652,7 +714,10 @@ mod tests {
         assert_eq!(ids, ["desk", "music"]);
         assert!(two.sources.iter().all(|s| s.own_track));
         let error = select_sources(&plan, &["mic".into(), "radio".into()]).unwrap_err();
-        assert!(error.contains("radio") && error.contains("desk, mic, music"), "{error}");
+        assert!(
+            error.contains("radio") && error.contains("desk, mic, music"),
+            "{error}"
+        );
         // The plan it chose from is unchanged.
         assert_eq!(plan.sources.len(), 3);
     }

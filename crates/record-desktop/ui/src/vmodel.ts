@@ -50,7 +50,7 @@ export function normalize(raw: VideoProject): VideoProject {
       clips: (track.clips ?? []).map((clip) => ({
         id: clip.id || uid(),
         source: clip.source,
-        start: Math.max(0, Math.round(number(clip.start, 0))),
+        start: Math.max(0, number(clip.start, 0)),
         inSeconds: Math.max(0, number(clip.inSeconds, 0)),
         outSeconds: Math.max(number(clip.inSeconds, 0) + 0.001, number(clip.outSeconds, 1)),
         ...(clip.link ? { link: clip.link } : {}),
@@ -107,9 +107,15 @@ export function tidy(project: VideoProject): void {
 export const videoTracks = (project: VideoProject) => project.tracks.filter((track) => track.kind === "video");
 export const audioTracks = (project: VideoProject) => project.tracks.filter((track) => track.kind === "audio");
 
-/** The length of a clip on the timeline, in frames. At least one. */
+/** A count of frames, whole when it lies within a millionth of a whole one (as the engine counts). */
+export function snapFrame(frames: number): number {
+  const whole = Math.round(frames);
+  return Math.abs(frames - whole) < 1e-6 ? whole : frames;
+}
+
+/** The length of a clip on the timeline, in frames: it may hold a part of a frame. Never zero. */
 export function clipFrames(clip: TimelineClip, fps: number): number {
-  return Math.max(1, Math.round(((clip.outSeconds - clip.inSeconds) / Math.max(0.01, clip.speed)) * fps));
+  return Math.max(1e-3, snapFrame(((clip.outSeconds - clip.inSeconds) / Math.max(0.01, clip.speed)) * fps));
 }
 export const clipEnd = (clip: TimelineClip, fps: number) => clip.start + clipFrames(clip, fps);
 
@@ -160,7 +166,7 @@ export function clipAt(track: TimelineTrack, frame: number, fps: number): Timeli
 
 /** The clip just before one on its track, when the two touch. */
 export function clipBefore(track: TimelineTrack, clip: TimelineClip, fps: number): TimelineClip | undefined {
-  return track.clips.find((one) => one !== clip && Math.abs(clipEnd(one, fps) - clip.start) <= 0);
+  return track.clips.find((one) => one !== clip && Math.abs(clipEnd(one, fps) - clip.start) < 1e-6);
 }
 
 // ---- Keyframes and their eases: the one evaluator every part uses. ----
@@ -287,7 +293,13 @@ export function shiftMaskKeys(clip: TimelineClip, by: number): void {
 
 /** A property of a clip at seconds from its start: its keys, or its plain value. */
 export function propAt(clip: TimelineClip, property: KeyedProperty, seconds: number): number {
-  return valueAt(clip.keys?.[property] ?? [], seconds, plainOf(clip, property));
+  const keys = clip.keys?.[property] ?? [];
+  // Scale travels geometrically between keys, as the export does: an even zoom from a pixel to the frame.
+  if (property === "scale" && keys.length > 1 && keys.every((key) => key[1] > 0 && Number.isFinite(key[1]))) {
+    const logs = keys.map((key): Key => (key.length === 3 ? [key[0], Math.log(key[1]), key[2]] : [key[0], Math.log(key[1])]));
+    return Math.exp(valueAt(logs, seconds, Math.log(Math.max(1e-12, plainOf(clip, property)))));
+  }
+  return valueAt(keys, seconds, plainOf(clip, property));
 }
 
 /** Runs a change over every list of keyframes of a clip. Mask keys move with `shiftMaskKeys`. */
@@ -324,7 +336,7 @@ export function clipOf(path: string, inSeconds: number, outSeconds: number, star
   return {
     id: uid(),
     source: path,
-    start: Math.max(0, Math.round(start)),
+    start: Math.max(0, start),
     inSeconds,
     outSeconds: Math.max(inSeconds + 0.001, outSeconds),
     ...(link ? { link } : {}),

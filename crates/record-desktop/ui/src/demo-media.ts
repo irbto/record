@@ -1,7 +1,7 @@
 // The media and the projects of the video editor in the simulation: fake
 // folders of files with their facts, pictures drawn on a canvas for any time
 // of any file (a colour field, the name and a moving timecode), sound
-// shapes, and projects kept in the storage of the browser. Only the export
+// shapes, a folder of real files from Wikimedia Commons, and projects kept in the storage of the browser. Only the export
 // needs the desktop program.
 
 import { standInDesktop, standInSample } from "./draw";
@@ -14,19 +14,168 @@ interface Recordings {
   files: () => { path: string; name: string; modifiedMs: number; sizeBytes: number }[];
   /** The length of a take of this run, when it is known. */
   seconds: (path: string) => number | undefined;
+  /** Whether a take split windows or sound out (it has a split manifest). */
+  isSplit?: (path: string) => boolean;
+  /** The window layers and own tracks beside split takes. */
+  side?: (path: string) => MediaItem | null;
 }
 
 const seedOf = (text: string) => [...text].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
 
 type Spec = [name: string, kind: MediaItem["kind"], seconds: number, width: number, height: number, fps: number, audio: boolean];
 
+// Real files from Wikimedia Commons, read straight from upload.wikimedia.org
+// (it answers with `Access-Control-Allow-Origin: *`, so the pictures can be
+// read back from a canvas). Offline, each falls back to the drawn stand-in.
+//
+// | File | Author | Licence | Source page |
+// | --- | --- | --- | --- |
+// | Geese-1280669, Dingle Peninsula (webm, 1920x1080, 12 s) | Maoileann | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Geese-1280669,_Dingle_Peninsula,_Co._Kerry,_Ireland.webm |
+// | Video of Sandhill Cranes Feeding (webm, 640x480, 26 s) | USFWS Mountain Prairie | Public domain | https://commons.wikimedia.org/wiki/File:Video_of_Sandhill_Cranes_Feeding_(6861065102).webm |
+// | #TravelTuesday with My Public Lands (webm, 1920x1280, 7 s) | Bureau of Land Management (mypubliclands) | Public domain | https://commons.wikimedia.org/wiki/File:-TravelTuesday_with_My_Public_Lands_(23825649569).webm |
+// | Gymnopedie No. 1 (ogg, 3:25) | Teknopazzo | CC0 | https://commons.wikimedia.org/wiki/File:Gymnopedie_No._1..ogg |
+// | Example.ogg (ogg, 6 s) | JesseW (en.wikipedia) | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Example.ogg |
+// | Sunflower from Silesia2 (jpg, 2434x1697) | Pudelek (edit by Yzmo) | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Sunflower_from_Silesia2.jpg |
+// | Moon Earth Comparison (png, 650x460) | NASA | Public domain | https://commons.wikimedia.org/wiki/File:Moon_Earth_Comparison.png |
+const commonsFolder = "C:\\Users\\you\\Videos\\Wikimedia Commons";
+const upload = "https://upload.wikimedia.org/wikipedia/commons/";
+const commons: { spec: Spec; url: string; bytes: number; credit: string }[] = [
+  { spec: ["geese-dingle.webm", "video", 11.966, 1920, 1080, 30, false], url: `${upload}5/51/Geese-1280669%2C_Dingle_Peninsula%2C_Co._Kerry%2C_Ireland.webm`, bytes: 2780193, credit: "Maoileann, CC BY-SA 4.0" },
+  { spec: ["sandhill-cranes.webm", "video", 26.432, 640, 480, 30, false], url: `${upload}4/43/Video_of_Sandhill_Cranes_Feeding_%286861065102%29.webm`, bytes: 4134236, credit: "USFWS Mountain Prairie, public domain" },
+  { spec: ["public-lands.webm", "video", 7.132, 1920, 1280, 30, false], url: `${upload}4/40/-TravelTuesday_with_My_Public_Lands_%2823825649569%29.webm`, bytes: 3119954, credit: "Bureau of Land Management, public domain" },
+  { spec: ["gymnopedie-1.ogg", "audio", 204.8, 0, 0, 0, true], url: `${upload}b/b7/Gymnopedie_No._1..ogg`, bytes: 6502597, credit: "Teknopazzo, CC0" },
+  { spec: ["example.ogg", "audio", 6.104, 0, 0, 0, true], url: `${upload}c/c8/Example.ogg`, bytes: 104793, credit: "JesseW, CC BY-SA 3.0" },
+  { spec: ["sunflower.jpg", "image", 0, 2434, 1697, 0, false], url: `${upload}4/41/Sunflower_from_Silesia2.jpg`, bytes: 2803917, credit: "Pudelek (edit by Yzmo), CC BY-SA 3.0" },
+  { spec: ["moon-earth.png", "image", 0, 650, 460, 0, false], url: `${upload}f/f6/Moon_Earth_Comparison.png`, bytes: 373605, credit: "NASA, public domain" },
+];
+/** The web address of a real file, by its path in the simulation. */
+const commonsUrl = new Map(commons.map((one) => [`${commonsFolder}\\${one.spec[0]}`, one.url]));
+
+/** One hidden player per video file; seeks run one after another. */
+const players = new Map<string, { video: HTMLVideoElement; ready: Promise<void>; queue: Promise<unknown> }>();
+function player(url: string) {
+  let one = players.get(url);
+  if (!one) {
+    const video = document.createElement("video");
+    video.crossOrigin = "anonymous";
+    video.muted = true;
+    video.preload = "auto";
+    video.src = url;
+    const ready = new Promise<void>((resolve, reject) => {
+      video.addEventListener("loadeddata", () => resolve(), { once: true });
+      video.addEventListener("error", () => reject("The video cannot be loaded"), { once: true });
+    });
+    one = { video, ready, queue: Promise.resolve() };
+    players.set(url, one);
+  }
+  return one;
+}
+
+const images = new Map<string, Promise<HTMLImageElement>>();
+function picture(url: string) {
+  let one = images.get(url);
+  if (!one) {
+    one = new Promise((resolve, reject) => {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.onload = () => resolve(image);
+      image.onerror = () => reject("The picture cannot be loaded");
+      image.src = url;
+    });
+    one.catch(() => images.delete(url));
+    images.set(url, one);
+  }
+  return one;
+}
+
+function snap(source: CanvasImageSource, sourceWidth: number, sourceHeight: number, maxWidth: number): Promise<Blob> {
+  const width = Math.max(16, Math.min(maxWidth, sourceWidth));
+  const height = Math.max(16, Math.round(width * (sourceHeight / sourceWidth)));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")!.drawImage(source, 0, 0, width, height);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject("The picture is empty")), "image/jpeg", 0.82));
+}
+
+/** A real frame of a Commons file at a time, or null when it cannot be had. */
+async function commonsFrame(item: MediaItem, seconds: number, maxWidth: number): Promise<Blob | null> {
+  const url = commonsUrl.get(item.path);
+  if (!url) return null;
+  try {
+    if (item.kind === "image") {
+      const image = await picture(url);
+      return await snap(image, image.naturalWidth, image.naturalHeight, maxWidth);
+    }
+    const one = player(url);
+    const job = one.queue.then(async () => {
+      await one.ready;
+      const video = one.video;
+      const at = Math.min(Math.max(0, seconds), Math.max(0, (video.duration || item.seconds) - 0.05));
+      if (Math.abs(video.currentTime - at) > 0.001 || video.readyState < 2) {
+        await new Promise<void>((resolve) => {
+          video.addEventListener("seeked", () => resolve(), { once: true });
+          video.currentTime = at;
+        });
+      }
+      return snap(video, video.videoWidth || item.width, video.videoHeight || item.height, maxWidth);
+    });
+    one.queue = job.catch(() => undefined);
+    return await job;
+  } catch {
+    return null;
+  }
+}
+
+const peaksCache = new Map<string, Promise<Float32Array>>();
+/** The sound of a Commons file as [low, high] pairs, or null when it cannot be had. */
+async function commonsPeaks(path: string, bins: number): Promise<[number, number][] | null> {
+  const url = commonsUrl.get(path);
+  if (!url) return null;
+  try {
+    let samples = peaksCache.get(url);
+    if (!samples) {
+      samples = (async () => {
+        const data = await (await fetch(url)).arrayBuffer();
+        const context = new OfflineAudioContext(1, 1, 44100);
+        const buffer = await context.decodeAudioData(data);
+        return buffer.getChannelData(0);
+      })();
+      samples.catch(() => peaksCache.delete(url));
+      peaksCache.set(url, samples);
+    }
+    const channel = await samples;
+    const step = channel.length / bins;
+    return Array.from({ length: bins }, (_, index): [number, number] => {
+      let low = 0;
+      let high = 0;
+      const end = Math.min(channel.length, Math.floor((index + 1) * step));
+      const stride = Math.max(1, Math.floor(step / 256));
+      for (let at = Math.floor(index * step); at < end; at += stride) {
+        const value = channel[at]!;
+        if (value < low) low = value;
+        if (value > high) high = value;
+      }
+      return [low, high];
+    });
+  } catch {
+    return null;
+  }
+}
+
+const commonsBytes = new Map(commons.map((one) => [`${commonsFolder}\\${one.spec[0]}`, one.bytes]));
+
 const folders: { path: string; files: Spec[] }[] = [
+  { path: commonsFolder, files: commons.map((one) => one.spec) },
   {
     path: "C:\\Users\\you\\Videos\\B-roll",
     files: [
       ["city-timelapse.mp4", "video", 12, 3840, 2160, 30, false],
-      ["drone-coast.mp4", "video", 18.5, 1920, 1080, 60, true],
-      ["interview-a.mp4", "video", 42, 1920, 1080, 30, true],
+      // Folders inside it: the scan reads one level down.
+      ["Drone\\drone-coast.mp4", "video", 18.5, 1920, 1080, 60, true],
+      ["Drone\\drone-ridge.mp4", "video", 24, 3840, 2160, 30, false],
+      ["Interviews\\interview-a.mp4", "video", 42, 1920, 1080, 30, true],
+      ["Interviews\\interview-b.mp4", "video", 37, 1920, 1080, 30, true],
       ["logo-sting.mov", "video", 4, 1920, 1080, 60, true],
       ["music-bed.mp3", "audio", 95, 0, 0, 0, true],
       ["title-card.png", "image", 0, 1920, 1080, 0, false],
@@ -35,8 +184,9 @@ const folders: { path: string; files: Spec[] }[] = [
   {
     path: "D:\\Footage\\Phone",
     files: [
-      ["clip-0412.mp4", "video", 9.3, 1080, 1920, 30, true],
-      ["clip-0413.mp4", "video", 21.7, 1080, 1920, 30, true],
+      ["April\\clip-0412.mp4", "video", 9.3, 1080, 1920, 30, true],
+      ["April\\clip-0413.mp4", "video", 21.7, 1080, 1920, 30, true],
+      ["May\\clip-0521.mp4", "video", 14.2, 1080, 1920, 30, true],
       ["voice-note.m4a", "audio", 33, 0, 0, 0, true],
     ],
   },
@@ -62,14 +212,15 @@ function itemOf(folder: string, [name, kind, seconds, width, height, fps, audio]
   const seed = seedOf(name);
   return {
     path: `${folder}\\${name}`,
-    name,
+    // A file in a folder inside: its own name, the place in the path.
+    name: name.split("\\").pop() ?? name,
     kind,
     seconds,
     width,
     height,
     fps,
     hasAudio: audio,
-    sizeBytes: Math.round(kind === "image" ? 4e5 + seed * 90 : (seconds || 1) * (kind === "audio" ? 4e4 : 9e5)),
+    sizeBytes: commonsBytes.get(`${folder}\\${name}`) ?? Math.round(kind === "image" ? 4e5 + seed * 90 : (seconds || 1) * (kind === "audio" ? 4e4 : 9e5)),
     modifiedMs: Date.UTC(2026, 9, 1 + (seed % 28), seed % 24, seed % 60),
     folder,
   };
@@ -151,13 +302,16 @@ export function demoMedia(recordings: Recordings): MediaBridge {
 
   const recordingItem = (file: { path: string; name: string; modifiedMs: number; sizeBytes: number }): MediaItem => {
     const seconds = recordings.seconds(file.path) ?? 20 + (seedOf(file.name) % 100);
-    return { path: file.path, name: file.name, kind: "video", seconds, width: 1920, height: 1080, fps: 60, hasAudio: true, sizeBytes: file.sizeBytes, modifiedMs: file.modifiedMs, folder: recordings.folder };
+    const split = recordings.isSplit?.(file.path) ? { split: true } : {};
+    return { path: file.path, name: file.name, kind: "video", seconds, width: 1920, height: 1080, fps: 60, hasAudio: true, sizeBytes: file.sizeBytes, modifiedMs: file.modifiedMs, folder: recordings.folder, ...split };
   };
   const facts = (path: string): MediaItem | null => {
     const listed = known.get(path);
     if (listed) return listed;
     const take = recordings.files().find((file) => file.path === path);
     if (take) return recordingItem(take);
+    const sideFile = recordings.side?.(path);
+    if (sideFile) return sideFile;
     for (const folder of folders) for (const spec of folder.files) if (`${folder.path}\\${spec[0]}` === path) return itemOf(folder.path, spec);
     for (const set of singles) for (const spec of set) if (`${downloads}\\${spec[0]}` === path) return itemOf(downloads, spec);
     return guess(path);
@@ -207,6 +361,8 @@ export function demoMedia(recordings: Recordings): MediaBridge {
     async sourceFrame(path, seconds, maxWidth) {
       const item = facts(path);
       if (!item) throw `${path} cannot be read`;
+      const real = item.kind === "audio" ? null : await commonsFrame(item, seconds, maxWidth);
+      if (real) return real;
       if (item.kind === "audio") {
         // A sound file has no picture; a dark card with its name stands in.
         return draw({ ...item, kind: "image", width: 1280, height: 720 }, 0, maxWidth, false);
@@ -216,6 +372,8 @@ export function demoMedia(recordings: Recordings): MediaBridge {
     async sourceWaveform(path, bins) {
       const item = facts(path);
       if (!item || !item.hasAudio || item.kind === "image") return [];
+      const real = await commonsPeaks(path, bins);
+      if (real) return real;
       const seed = seedOf(item.name);
       const length = Math.max(1, item.seconds);
       return Array.from({ length: bins }, (_, index): [number, number] => {

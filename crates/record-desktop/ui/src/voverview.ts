@@ -7,7 +7,7 @@
 import { token } from "./draw";
 import { keysOf } from "./keys";
 import { clipEnd, timelineEnd } from "./vmodel";
-import { fitScale, zoomBy, zoomFit, zoomSelection, zoomToggle } from "./vops";
+import { MAX_SCALE, fitScale, zoomBy, zoomFit, zoomSelection, zoomToggle } from "./vops";
 import { dirty, ed, onPaint } from "./vstate";
 import { rows } from "./vtimeline";
 
@@ -132,7 +132,7 @@ function zoneAt(x: number): "left" | "right" | "body" | null {
 /** The zoom slider runs from 0, the whole project, to 100, a few frames. */
 function zoomLevel(): number {
   const least = fitScale();
-  return Math.round((Math.log(ed.view.scale / least) / Math.log(16 / least)) * 100);
+  return Math.round((Math.log(ed.view.scale / least) / Math.log(MAX_SCALE / least)) * 1000) / 10;
 }
 
 let held: null | { zone: "left" | "right" | "body"; grab: number; right: number; left: number } = null;
@@ -145,7 +145,7 @@ function apply(x: number): void {
   if (!held) return;
   const all = total();
   const width = canvas.clientWidth;
-  const least = Math.max(ed.view.width / 16, (MIN_PX / width) * all);
+  const least = Math.max(ed.view.width / MAX_SCALE, (MIN_PX / width) * all);
   if (held.zone === "body") ed.view.first = Math.max(0, framesAt(x - held.grab));
   else if (held.zone === "left") {
     const first = Math.max(0, Math.min(held.right - least, framesAt(x)));
@@ -234,11 +234,11 @@ export function setupOverview(): void {
   const { h } = ed.host;
   canvas = h("canvas", { className: "vt-ov-canvas" });
   canvas.setAttribute("aria-label", "Overview: drag the box to pan, its edges to zoom");
-  slider = h("input", { type: "range", min: "0", max: "100", step: "1", title: "Zoom" });
+  slider = h("input", { type: "range", min: "0", max: "100", step: "0.1", title: "Zoom" });
   slider.setAttribute("aria-label", "Zoom");
   slider.addEventListener("input", () => {
     const least = fitScale();
-    const scale = least * (16 / least) ** (Number(slider.value) / 100);
+    const scale = least * (MAX_SCALE / least) ** (Number(slider.value) / 100);
     zoomBy(ed.view.scale / scale);
   });
   holder.replaceChildren(

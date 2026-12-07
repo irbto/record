@@ -6,7 +6,9 @@
 // Two views share one state: the full console (the Mixer tab under the
 // audio tracks) and a compact list (the Audio box of the video Source tab).
 
-import type { AudioApp, AudioDevice, AudioMix, AudioSource, AudioSourceKind, Bridge, MixerTrack, MixerUpdate } from "./types";
+import { defaults, effects, groupsOf, type EffectInfo, type ParamValues } from "./audio-effects";
+import { paramControl } from "./audio-dialogs";
+import type { AudioApp, AudioDevice, AudioMix, AudioSource, AudioSourceKind, Bridge, MixerTrack, MixerUpdate, TrackEffect } from "./types";
 
 const MIN_DB = -60;
 const MAX_DB = 12;
@@ -98,6 +100,7 @@ const icons = {
   more: svg("M3.5 8h.01M8 8h.01M12.5 8h.01"),
   refresh: svg("M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5"),
   playing: svg("M5 3.5l7 4.5-7 4.5z"),
+  power: svg("M8 2.5v5M4.8 4.6a4.5 4.5 0 1 0 6.4 0"),
   speaker: svg("M2.5 6h2.5l3.5-3v10L5 10H2.5zM11 5.5a3.5 3.5 0 0 1 0 5"),
   speakerOff: svg("M2.5 6h2.5l3.5-3v10L5 10H2.5zM10.5 6l4 4M14.5 6l-4 4"),
   solo: svg("M3 9.5V8a5 5 0 0 1 10 0v1.5M3 9.5h2v4H3zM11 9.5h2v4h-2z"),
@@ -178,6 +181,8 @@ function frame(now: number): void {
   if (now - lastVisibility > 400) {
     lastVisibility = now;
     const visible = views.some((view) => view.root.offsetParent !== null);
+    // The settings of an insert close with the mixer that opened them.
+    if (!visible && closeInsert) closeInsert();
     if (visible !== monitorOn && bridge) {
       monitorOn = visible;
       void bridge.setAudioMonitor(visible).catch((error) => {
@@ -532,6 +537,35 @@ function knob(source: AudioSource, size: number): HTMLElement {
   node.addEventListener("pointerup", end);
   node.addEventListener("pointercancel", end);
   node.addEventListener("dblclick", () => setLevel(source, { pan: 0 }));
+  // Right-click types an exact value: "L 30", "R 45", "C", or a number from -100 to 100.
+  node.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const field = document.createElement("input");
+    field.className = "mx-pan-entry";
+    field.value = panText(source.pan);
+    field.title = "Type L 30, R 45, C, or -100 to 100 · Enter sets, Esc cancels";
+    const box = node.getBoundingClientRect();
+    Object.assign(field.style, { position: "fixed", left: `${box.left - 14}px`, top: `${box.bottom + 4}px`, width: "56px", zIndex: "70" });
+    document.body.append(field);
+    field.focus();
+    field.select();
+    const close = () => field.remove();
+    field.addEventListener("keydown", (key) => {
+      key.stopPropagation();
+      if (key.key === "Escape") return close();
+      if (key.key !== "Enter") return;
+      const text = field.value.trim().toUpperCase();
+      const match = /^([LR])?\s*(-?\d+(?:\.\d+)?)?\s*%?$/.exec(text);
+      if (text === "C" || text === "0") setLevel(source, { pan: 0 });
+      else if (match && match[2]) {
+        let n = Math.min(100, Math.abs(Number(match[2])));
+        if (match[1] === "L" || (!match[1] && Number(match[2]) < 0)) n = -n;
+        setLevel(source, { pan: n / 100 });
+      }
+      close();
+    });
+    field.addEventListener("blur", close);
+  });
   node.addEventListener(
     "wheel",
     (event) => {
@@ -701,6 +735,182 @@ function drawMeter(canvas: HTMLCanvasElement, meter: Meter | undefined, vertical
   c.globalAlpha = 1;
 }
 
+// ---------------------------------------------------------------- inserts
+
+/** Effects that can run on a live source: the live ones of the catalogue,
+ * without those that need a selection or a learned noise profile. */
+const insertable = () => effects.filter((info) => info.mode !== "render" && !info.unavailable && !["noiseReduction", "spectralDelete", "silence"].includes(info.id));
+const effectInfo = (id: string) => effects.find((info) => info.id === id);
+const insertsKey = (source: AudioSource) => (source.effects ?? []).map((fx) => `${fx.id}:${fx.effect}:${fx.enabled ? 1 : 0}`).join(",");
+
+const pendingEffects = new Map<string, number>();
+
+/** Sends the inserts of one source; knob moves go at most about 20 times a second. */
+function sendEffects(source: AudioSource, now = false): void {
+  const send = () => {
+    pendingEffects.delete(source.id);
+    const one = mix.sources.find((s) => s.id === source.id);
+    if (one && bridge) void bridge.setAudioSourceEffects(one.id, one.effects ?? []).catch((error) => say(`The effect did not change: ${reason(error)}`, "bad"));
+  };
+  const waiting = pendingEffects.get(source.id);
+  if (now) {
+    if (waiting) window.clearTimeout(waiting);
+    send();
+  } else if (!waiting) pendingEffects.set(source.id, window.setTimeout(send, 50));
+}
+
+/** Changes the list of inserts (add, remove, bypass): sent at once, strips rebuilt. */
+function setInserts(source: AudioSource, list: TrackEffect[]): void {
+  source.effects = list;
+  sendEffects(source, true);
+  renderAll();
+}
+
+function addInsert(source: AudioSource, info: EffectInfo): TrackEffect {
+  const effect: TrackEffect = { id: `fx${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, effect: info.id, enabled: true, params: defaults(info), mix: 1 };
+  setInserts(source, [...(source.effects ?? []), effect]);
+  return effect;
+}
+
+/** The menu of effects that "+" opens. */
+function insertMenu(anchor: HTMLElement, source: AudioSource): void {
+  popMenu(anchor, () => {
+    const list: Entry[] = [];
+    for (const { group, items } of groupsOf(insertable())) {
+      list.push({ heading: group });
+      for (const info of items)
+        list.push({
+          label: info.name,
+          run: () => {
+            const effect = addInsert(source, info);
+            // Its settings open once the strip shows the new row.
+            requestAnimationFrame(() => {
+              const row = document.querySelector<HTMLElement>(`.mx-insert[data-fx="${effect.id}"] .mx-insert-name`);
+              if (row && row.offsetParent !== null) openInsert(row, source, effect.id);
+            });
+          },
+        });
+    }
+    return list;
+  });
+}
+
+let closeInsert: (() => void) | null = null;
+
+/** The settings of one insert in a small popover: bypass, remove, the
+ * parameters with the controls of the effect dialogs, and the mix. */
+function openInsert(anchor: HTMLElement, source: AudioSource, id: string): void {
+  if (closeInsert) {
+    const mine = anchor.getAttribute("aria-expanded") === "true";
+    closeInsert();
+    if (mine) return;
+  }
+  const effect = source.effects?.find((fx) => fx.id === id);
+  const info = effect && effectInfo(effect.effect);
+  if (!effect || !info) return;
+  const pop = el("div", "mx-insert-pop");
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", `${info.name} on ${source.name}`);
+  const head = el("div", "mx-insert-pop-head");
+  const title = el("div", "mx-insert-pop-title");
+  title.append(el("strong", "", info.name), el("span", "", source.name));
+  const live = () => source.effects?.find((fx) => fx.id === id);
+  const bypassTitle = (on: boolean) => (on ? "On · click to bypass it" : "Bypassed · click to turn it on");
+  const power = toggle("power", [icons.power, icons.power], "", bypassTitle(effect.enabled), effect.enabled, () => {
+    const list = (source.effects ?? []).map((fx) => (fx.id === id ? { ...fx, enabled: !fx.enabled } : fx));
+    setInserts(source, list);
+    const on = Boolean(live()?.enabled);
+    setPressed(power, on);
+    power.title = bypassTitle(on);
+  });
+  power.setAttribute("aria-label", "On");
+  const remove = button("mx-tog remove", icons.remove, `Remove ${info.name}`, () => {
+    close();
+    setInserts(source, (source.effects ?? []).filter((fx) => fx.id !== id));
+  });
+  head.append(title, power, remove);
+  const body = el("div", "mx-insert-params");
+  const values: ParamValues = { ...effect.params };
+  for (const param of info.params) {
+    const control = paramControl(param, values, () => {
+      const now = live();
+      if (!now) return;
+      now.params = { ...values };
+      sendEffects(source);
+    });
+    body.append(control.root);
+  }
+  const mixValues: ParamValues = { mix: Math.round(effect.mix * 100) };
+  const mixControl = paramControl({ key: "mix", label: "Mix", kind: "number", min: 0, max: 100, step: 1, unit: "%", default: 100 }, mixValues, () => {
+    const now = live();
+    if (!now) return;
+    now.mix = Number(mixValues.mix) / 100;
+    sendEffects(source);
+  });
+  body.append(mixControl.root);
+  if (!info.params.length) body.prepend(el("p", "mx-insert-none", info.about));
+  pop.append(head, body);
+  document.body.append(pop);
+  const place = () => {
+    const at = anchor.getBoundingClientRect();
+    const box = pop.getBoundingClientRect();
+    pop.style.left = `${clamp(at.right + 6, 8, window.innerWidth - box.width - 8)}px`;
+    pop.style.top = `${clamp(at.top - 8, 8, window.innerHeight - box.height - 8)}px`;
+  };
+  place();
+  anchor.setAttribute("aria-expanded", "true");
+  const onDown = (event: PointerEvent) => {
+    const target = event.target as Element;
+    // The menus of a choice control float outside the popover.
+    if (!pop.contains(target) && !anchor.contains(target) && !target.closest?.(".aw-menu, .aw-pop, .aw-popmenu, .mx-menu, .pop-menu")) close();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    anchor.focus();
+  };
+  const close = () => {
+    pop.remove();
+    anchor.setAttribute("aria-expanded", "false");
+    window.removeEventListener("pointerdown", onDown, true);
+    window.removeEventListener("keydown", onKey, true);
+    if (closeInsert === close) closeInsert = null;
+    if (pendingEffects.has(source.id)) sendEffects(source, true);
+  };
+  window.addEventListener("pointerdown", onDown, true);
+  window.addEventListener("keydown", onKey, true);
+  closeInsert = close;
+}
+
+/** The inserts of a strip: one small row per effect, and "+" for another. */
+function insertList(source: AudioSource): HTMLElement {
+  const box = el("div", "mx-inserts");
+  box.setAttribute("role", "list");
+  box.setAttribute("aria-label", `${source.name} effects`);
+  for (const effect of source.effects ?? []) {
+    const info = effectInfo(effect.effect);
+    const label = info?.name ?? effect.effect;
+    const row = el("div", `mx-insert${effect.enabled ? "" : " off"}`);
+    row.dataset.fx = effect.id;
+    row.setAttribute("role", "listitem");
+    const power = toggle("power", [icons.power, icons.power], "", effect.enabled ? `${label} is on · click to bypass it` : `${label} is bypassed · click to turn it on`, effect.enabled, () =>
+      setInserts(source, (source.effects ?? []).map((fx) => (fx.id === effect.id ? { ...fx, enabled: !fx.enabled } : fx))),
+    );
+    power.setAttribute("aria-label", `${label} on`);
+    const name = button("mx-insert-name", "", `${label} · its settings`, () => openInsert(name, source, effect.id));
+    name.setAttribute("aria-haspopup", "dialog");
+    name.textContent = label;
+    row.append(power, name);
+    box.append(row);
+  }
+  const add = button("mx-insert-add", `${icons.add}<span>Insert</span>`, `Add an effect to ${source.name}`, () => insertMenu(add, source));
+  add.setAttribute("aria-haspopup", "menu");
+  box.append(add);
+  return box;
+}
+
 // ---------------------------------------------------------------- views
 
 interface StripParts {
@@ -738,7 +948,7 @@ class View {
 
   render(): void {
     if (this.only !== null) return this.renderOne(this.only);
-    const key = JSON.stringify(mix.sources.map((s) => [s.id, s.kind, s.name, s.ownTrack, s.target])) + loaded;
+    const key = JSON.stringify(mix.sources.map((s) => [s.id, s.kind, s.name, s.ownTrack, s.target, insertsKey(s)])) + loaded;
     const count = mix.sources.length;
     this.note.textContent = !loaded ? "Loading…" : count ? `${count} source${count === 1 ? "" : "s"} · recordings take this mix` : "";
     if (key === this.key) {
@@ -759,7 +969,7 @@ class View {
   /** The strip of one source, built again only when it changes shape. */
   private renderOne(id: string): void {
     const source = mix.sources.find((s) => s.id === id);
-    const key = JSON.stringify(source ? [source.kind, source.name, source.ownTrack, source.target] : null) + loaded;
+    const key = JSON.stringify(source ? [source.kind, source.name, source.ownTrack, source.target, insertsKey(source)] : null) + loaded;
     if (key === this.key) {
       if (source) this.sync(source);
       return;
@@ -822,7 +1032,9 @@ class View {
     const name = el("div", "mx-name");
     name.title = this.detail(source);
     name.append(kindTile(source.kind), el("span", "mx-name-text", source.name));
-    head.append(name);
+    // Remove sits in the top right corner of the strip.
+    const remove = button("mx-tog remove mx-strip-x", icons.remove, `Remove ${source.name} from the mix`, () => removeSource(source));
+    head.append(name, remove);
     // Pan and its value.
     const panRow = el("div", "mx-pan");
     const pan = knob(source, 26);
@@ -838,15 +1050,14 @@ class View {
     meterCol.append(clip, meter);
     travel.append(meterCol, scale(), level);
     const db = dbField(source);
-    // The level in dB beside the own-track switch and remove.
-    const remove = button("mx-tog remove", icons.remove, `Remove ${source.name} from the mix`, () => removeSource(source));
+    // The level in dB beside the own-track switch.
     const dbRow = el("div", "mx-db-row");
-    dbRow.append(db, own, remove);
+    dbRow.append(db, own);
     const mute = toggle("mute", [icons.speaker, icons.speakerOff], "Mute", "Mute: silence this source in the mix and its own track", source.muted, () => setLevel(source, { muted: !source.muted }));
     const solo = toggle("solo", [icons.solo, icons.soloOn], "Solo", "Solo: only soloed sources reach the mix", source.solo, () => setLevel(source, { solo: !source.solo }));
     const buttons = el("div", "mx-buttons");
     buttons.append(mute, solo);
-    root.append(head, panRow, travel, dbRow, buttons);
+    root.append(head, insertList(source), panRow, travel, dbRow, buttons);
     const parts = this.parts(source, source.id, root, meter, clip);
     parts.syncs.push(
       (level as HTMLElement & { sync: () => void }).sync,
@@ -858,7 +1069,9 @@ class View {
         setPressed(mute, s.muted);
         setPressed(solo, s.solo);
         setPressed(own, s.ownTrack);
-        own.title = s.ownTrack ? "Own track: on · this source is also saved alone and lands as its own track" : "Own track: off · also save this source alone, as its own track";
+        own.title = s.ownTrack
+          ? "Separate track: on · when you record, this source also gets its own new track, split from the mix"
+          : "Separate track: off · turn on to give this source its own new track when you record, split from the mix";
         own.setAttribute("aria-label", "Own track");
         root.classList.toggle("is-muted", s.muted);
       },
@@ -888,7 +1101,7 @@ class View {
       meterScale.append(mark);
     }
     travel.append(meterCol, meterScale);
-    root.append(head, el("div", "mx-pan-spacer"), travel, el("div", "mx-master-foot", "dBFS"), el("div", "mx-buttons-spacer"));
+    root.append(head, el("div", "mx-inserts-spacer"), el("div", "mx-pan-spacer"), travel, el("div", "mx-master-foot", "dBFS"), el("div", "mx-buttons-spacer"));
     this.parts(null, "master", root, meter, clip);
     return root;
   }

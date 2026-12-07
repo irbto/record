@@ -24,9 +24,20 @@ import {
   withPartners,
 } from "./vmodel";
 import { baseName, commit, dirty, ed } from "./vstate";
+import { addSplitTracks } from "./vsplit";
 import { timecode } from "./vdraw";
 
 export const tc = (frame: number) => timecode(frame, ed.project.fps);
+
+/** A timecode with the part of a frame past it, for places between frames: "00:00:01:12 +0.37f". */
+export function tcFine(frame: number): string {
+  const whole = Math.floor(frame + 1e-6);
+  const part = frame - whole;
+  return part > 0.005 ? `${tc(whole)} +${part.toFixed(2)}f` : tc(Math.round(frame));
+}
+
+/** The widest zoom: pixels a frame spans. Far enough in that one frame is wider than the lane. */
+export const MAX_SCALE = 4000;
 
 // ---- The playhead and the view. ----
 
@@ -88,7 +99,7 @@ export function followTakeEnd(from: number, end: number): void {
 export function zoomBy(factor: number, around = ed.playhead): void {
   const { view } = ed;
   const before = view.scale;
-  view.scale = Math.min(16, Math.max(fitScale() * 0.5, before / factor));
+  view.scale = Math.min(MAX_SCALE, Math.max(fitScale() * 0.5, before / factor));
   view.first = Math.max(0, around - (around - view.first) * (before / view.scale));
   dirty("timeline", "over", "chrome", "overview");
 }
@@ -114,7 +125,7 @@ export function zoomSelection(): boolean {
     return false;
   }
   const span = Math.max(ed.project.fps / 2, to - from);
-  ed.view.scale = Math.min(16, Math.max(fitScale() * 0.5, ed.view.width / (span * 1.1)));
+  ed.view.scale = Math.min(MAX_SCALE, Math.max(fitScale() * 0.5, ed.view.width / (span * 1.1)));
   ed.view.first = Math.max(0, from - span * 0.05);
   dirty("timeline", "over", "chrome", "overview");
   return true;
@@ -230,6 +241,7 @@ export function placeMedia(item: MediaItem, mode: PlaceMode, options: { frame?: 
   ed.playhead = clipEnd(made[0]!.clip, fps);
   keepInView(ed.playhead);
   dirty("timeline", "over", "viewer", "inspector", "chrome");
+  if (item.split) void addSplitTracks(item, made);
   return ids;
 }
 

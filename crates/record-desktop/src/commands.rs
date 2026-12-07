@@ -950,38 +950,8 @@ pub fn set_video_scene(
                 u64::from(*SCENE_BITRATES.end()),
             ) as u32,
     };
-    let overlay = if png.is_empty() {
-        None
-    } else {
-        // The size comes from the PNG header, so an oversized picture is
-        // refused before it is decoded.
-        let side = |at: usize| {
-            png.get(at..at + 4)
-                .and_then(|bytes| bytes.try_into().ok())
-                .map(u32::from_be_bytes)
-        };
-        let (width, height) = match (png.get(12..16), side(16), side(20)) {
-            (Some(b"IHDR"), Some(width), Some(height)) => (width, height),
-            _ => return Err("The scene picture is not a PNG".to_owned()),
-        };
-        if width > SCENE_SIDE_LIMIT || height > SCENE_SIDE_LIMIT {
-            return Err(format!(
-                "A scene of {width} by {height} is larger than {SCENE_SIDE_LIMIT} pixels a side"
-            ));
-        }
-        let overlay = VideoOverlay::from_png(png).map_err(|error| format!("{error:#}"))?;
-        Some(Arc::new(overlay))
-    };
-    // Live layers get fresh patch slots; a scene without them gets none, so
-    // its frames cost nothing extra.
-    let slots = match header_number(&request, "dynamic")? {
-        None | Some(0) => None,
-        Some(count) => Some(Arc::new(OverlayPatches::new(
-            usize::try_from(count)
-                .unwrap_or(PATCH_SLOTS)
-                .min(PATCH_SLOTS),
-        ))),
-    };
+    let overlay = scene_overlay(png)?.map(Arc::new);
+    let slots = scene_slots(&request)?;
     *lock(&state.video_scene) = VideoScene {
         overlay,
         patches: slots,
@@ -992,8 +962,55 @@ pub fn set_video_scene(
     Ok(())
 }
 
+/// Decodes the still picture of a scene; none for an empty body.
+pub(crate) fn scene_overlay(png: &[u8]) -> Result<Option<VideoOverlay>, String> {
+    if png.is_empty() {
+        return Ok(None);
+    }
+    if png.len() > SCENE_BYTE_LIMIT {
+        return Err("The scene picture is larger than 64 MB".to_owned());
+    }
+    // The size comes from the PNG header, so an oversized picture is
+    // refused before it is decoded.
+    let side = |at: usize| {
+        png.get(at..at + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u32::from_be_bytes)
+    };
+    let (width, height) = match (png.get(12..16), side(16), side(20)) {
+        (Some(b"IHDR"), Some(width), Some(height)) => (width, height),
+        _ => return Err("The scene picture is not a PNG".to_owned()),
+    };
+    if width > SCENE_SIDE_LIMIT || height > SCENE_SIDE_LIMIT {
+        return Err(format!(
+            "A scene of {width} by {height} is larger than {SCENE_SIDE_LIMIT} pixels a side"
+        ));
+    }
+    VideoOverlay::from_png(png)
+        .map(Some)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Live layers get fresh patch slots, as many as the `dynamic` header
+/// says; a scene without them gets none, so its frames cost nothing extra.
+pub(crate) fn scene_slots(
+    request: &tauri::ipc::Request<'_>,
+) -> Result<Option<Arc<OverlayPatches>>, String> {
+    Ok(match header_number(request, "dynamic")? {
+        None | Some(0) => None,
+        Some(count) => Some(Arc::new(OverlayPatches::new(
+            usize::try_from(count)
+                .unwrap_or(PATCH_SLOTS)
+                .min(PATCH_SLOTS),
+        ))),
+    })
+}
+
 /// Reads a whole number from a request header, or `None` without the header.
-fn header_number(request: &tauri::ipc::Request<'_>, name: &str) -> Result<Option<u64>, String> {
+pub(crate) fn header_number(
+    request: &tauri::ipc::Request<'_>,
+    name: &str,
+) -> Result<Option<u64>, String> {
     request
         .headers()
         .get(name)

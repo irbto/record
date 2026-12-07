@@ -103,7 +103,7 @@ export function keyValue(keys: Key[] | undefined, seconds: number, fallback: num
  */
 export function demoAudioDocBridge(): Pick<
   Bridge,
-  "audioDocOpen" | "audioDocClose" | "audioDocEdit" | "audioDocPeaks" | "audioDocPlay" | "audioDocStop" | "audioDocSave" | "audioDocPreview" | "audioDocAnalyze" | "audioDocLiveEffects" | "audioDocProcessedPeaks"
+  "audioDocOpen" | "audioDocClose" | "audioDocEdit" | "audioDocPeaks" | "audioDocPlay" | "audioDocStop" | "audioDocSave" | "audioDocPreview" | "audioDocAnalyze" | "audioDocLiveEffects" | "audioDocProcessedPeaks" | "audioDocDropStep"
 > {
   interface Track {
     id: number;
@@ -669,7 +669,10 @@ export function demoAudioDocBridge(): Pick<
     for (let start = 0; start < n; start += block) {
       const end = Math.min(n, start + block);
       const p = valuesAt(start + block / 2);
-      const mix = clamp(keyValue(mixKeys, (start + block / 2) / rate, fx.mix), 0, 1);
+      const t = (start + block / 2) / rate;
+      // Outside its range the effect passes the sound untouched.
+      const inside = !fx.range || (t >= fx.range.start && t < fx.range.end);
+      const mix = inside ? clamp(keyValue(mixKeys, t, fx.mix), 0, 1) : 0;
       const num = (key: string, d: number) => (Number.isFinite(Number(p[key])) ? Number(p[key]) : d);
       switch (fx.effect) {
         case "amplify": {
@@ -805,6 +808,44 @@ export function demoAudioDocBridge(): Pick<
       tracks = [make(stem, synthFile(file, demoFiles.get(file) ?? 24))];
       return info();
     },
+    async audioDocDropStep(step, track, cascade) {
+      // The redo steps go first; then state j is undo[j].tracks (j < n) or the current tracks (j = n).
+      redo = [];
+      const n = undo.length;
+      if (!Number.isInteger(step) || step < 1 || step > n) throw new Error(`There is no step ${step} to delete`);
+      if (track === null) {
+        tracks = undo[step - 1]!.tracks.map(copyTrack);
+        undo = undo.slice(0, step - 1);
+        dirty = true;
+        return info();
+      }
+      const states = [...undo.map((s) => s.tracks), tracks].map((list) => list.map(copyTrack));
+      const before = states[step - 1]!;
+      const oldIndex = before.findIndex((t) => t.id === track);
+      const old = oldIndex >= 0 ? before[oldIndex]! : null;
+      // Every state from the step on gets the track as it was before it, or loses it.
+      for (let j = step; j <= n; j++) {
+        const list = states[j]!;
+        const at = list.findIndex((t) => t.id === track);
+        if (!old) {
+          if (at >= 0) list.splice(at, 1);
+        } else if (at >= 0) list[at] = copyTrack(old);
+        else list.splice(Math.min(oldIndex, list.length), 0, copyTrack(old));
+      }
+      const gone = new Set([step, ...cascade.filter((k) => k > step && k <= n)]);
+      // The states that stay: those up to the step, then the state after each step that stays.
+      const kept: Track[][] = states.slice(0, step);
+      const labels: string[] = undo.slice(0, step - 1).map((s) => s.label);
+      for (let k = step + 1; k <= n; k++) {
+        if (gone.has(k)) continue;
+        labels.push(undo[k - 1]!.label);
+        kept.push(states[k]!);
+      }
+      tracks = kept.at(-1)!;
+      undo = labels.map((label, i) => ({ label, tracks: kept[i]! }));
+      dirty = true;
+      return info();
+    },
     async audioDocClose() {
       stop();
       tracks = [];
@@ -937,7 +978,23 @@ export function demoAudioDocBridge(): Pick<
           begin(`Import ${fileName(edit.path)}`);
           if (into) {
             const adapted = into.channels.length === 1 ? [channels[0]!.map((v, i) => (v + channels[1]![i]!) / 2)] : channels;
-            into.channels = into.channels.map((c, i) => splice(c, edit.at, edit.at, adapted[i]!));
+            if (edit.mode === "overwrite") {
+              // Over the old audio: it replaces what lies under it, and where the old audio
+              // goes on after it, the two cross over a few milliseconds so nothing clicks.
+              const fade = Math.max(0, Math.round(((edit.crossfadeMs ?? 10) / 1000) * rate));
+              into.channels = into.channels.map((c, i) => {
+                const take = adapted[i]!;
+                const end = edit.at + take.length;
+                const out = splice(c, edit.at, Math.max(edit.at, Math.min(end, c.length)), take);
+                const n = Math.min(fade, take.length, Math.max(0, c.length - end));
+                for (let k = 0; k < n; k++) {
+                  const at = end - n + k;
+                  const x = (k + 1) / (n + 1);
+                  out[at] = take[take.length - n + k]! * (1 - x) + c[at]! * x;
+                }
+                return out;
+              });
+            } else into.channels = into.channels.map((c, i) => splice(c, edit.at, edit.at, adapted[i]!));
             made = [into.id];
           } else {
             const t = make(fileName(edit.path).replace(/\.[^.]+$/, ""), channels.map((c) => concat(new Float32Array(Math.max(0, edit.at)), c)));

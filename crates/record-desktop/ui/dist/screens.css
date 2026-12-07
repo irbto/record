@@ -3,11 +3,11 @@
 /* ---- File browser: a list of files with three views, and its buttons set
    into the top edge of the panel. ---- */
 .panel > .tools { position: absolute; top: -13px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 0 5px; background: var(--ground); }
-.icon { width: 26px; height: 24px; display: grid; place-items: center; color: var(--muted); border-radius: 4px; transition: background-color 0.12s, color 0.12s; }
+.icon { width: 26px; height: 24px; display: grid; place-items: center; color: var(--muted); border-radius: var(--radius-control); transition: background-color 0.12s, color 0.12s; }
 .icon:hover { background: var(--row); color: var(--text); }
 .icon:enabled:active { background: var(--dim); }
 .icon[aria-pressed="true"] { color: var(--cyan); background: rgb(65 214 224 / 0.16); }
-.icon:disabled { color: #3a4250; cursor: default; background: none; }
+.icon:disabled { color: var(--line-soft); cursor: default; background: none; }
 .split { width: 1.5px; height: 14px; background: var(--line); margin: 0 5px; }
 
 .files { display: grid; gap: 1px; align-content: start; }
@@ -15,7 +15,7 @@
 .file.video { --tone: var(--green); }
 .file.screenshot { --tone: var(--purple); }
 /* Each row is one button: the highlight covers exactly what a click hits. */
-.file { position: relative; display: grid; gap: 0 2ch; padding: 3px 8px; align-items: center; width: 100%; min-width: 0; border-radius: 3px; white-space: nowrap; transition: background-color 0.1s; }
+.file { position: relative; display: grid; gap: 0 2ch; padding: 3px 8px; align-items: center; width: 100%; min-width: 0; border-radius: var(--radius-chip); white-space: nowrap; transition: background-color 0.1s; }
 .files.list .file { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 1.5ch; }
 .files.details .file { grid-template-columns: 16px minmax(0, 1fr) 19ch 6ch 8ch; gap: 0 1.5ch; }
 .file .kind { display: grid; color: var(--tone); opacity: 0.75; }
@@ -37,7 +37,7 @@ button.file:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px
 
 /* The column heads of the details view sort the list. */
 .files.details .file.head { position: sticky; top: -14px; z-index: 1; grid-template-columns: minmax(0, 1fr) 19ch 6ch 8ch; padding: 4px 8px 4px calc(8px + 16px + 1.5ch); margin-bottom: 3px; background: var(--ground); color: var(--muted); border-bottom: 1.5px solid var(--dim); border-radius: 0; }
-.col { display: flex; align-items: center; gap: 0.6ch; min-width: 0; text-transform: uppercase; border-radius: 2px; transition: color 0.1s; }
+.col { display: flex; align-items: center; gap: 0.6ch; min-width: 0; text-transform: uppercase; border-radius: var(--radius-hair); transition: color 0.1s; }
 .col:hover, .col[aria-sort="ascending"], .col[aria-sort="descending"] { color: var(--text); }
 .col.num { justify-content: flex-end; }
 .col .arrow { font-size: 9px; color: var(--cyan); }
@@ -45,23 +45,23 @@ button.file:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px
 
 /* Thumbnails: a tile with the picture, the name, and when. */
 .files.thumbs { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.files.thumbs .file { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 5px 5px 4px; align-content: start; border: 1.5px solid transparent; border-radius: 5px; }
+.files.thumbs .file { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 5px 5px 4px; align-content: start; border: 1.5px solid transparent; border-radius: var(--radius-button); }
 .files.thumbs .file:hover { border-color: var(--line); }
 .files.thumbs .file.sel { border-color: var(--tone); box-shadow: none; }
-.files.thumbs .name { justify-content: center; font-size: 12px; }
-.files.thumbs .meta { display: flex; justify-content: space-between; gap: 1ch; font-size: 11px; padding: 0 2px; }
-.thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; background: #111620; border-radius: 3px; overflow: hidden; }
+.files.thumbs .name { justify-content: center; font-size: var(--font-body); }
+.files.thumbs .meta { display: flex; justify-content: space-between; gap: 1ch; font-size: var(--font-small); padding: 0 2px; }
+.thumb { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--surface-3); border-radius: var(--radius-chip); overflow: hidden; }
 .thumb img { width: 100%; height: 100%; object-fit: contain; }
 .thumb .dots { opacity: 0.8; }
-.thumb.loading { background: linear-gradient(100deg, #111620 30%, #18202d 50%, #111620 70%) 0 0 / 300% 100%; }
+.thumb.loading { background: linear-gradient(100deg, var(--surface-3) 30%, #18202d 50%, var(--surface-3) 70%) 0 0 / 300% 100%; }
 .pool .files.thumbs .thumb { aspect-ratio: auto; height: 46px; }
 
 /* An empty browser says what fills it. */
 .files > .nothing { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 100%; padding: 8px; text-align: center; color: var(--muted); }
 .files > .note { padding-left: 8px; }
 .nothing strong { color: var(--text); }
-.nothing .hint { font-size: 12px; }
-.nothing-mark { width: 34px; height: 22px; margin-bottom: 6px; border: 1.5px dashed var(--line); border-radius: 4px; }
+.nothing .hint { font-size: var(--font-body); }
+.nothing-mark { width: 34px; height: 22px; margin-bottom: 6px; border: 1.5px dashed var(--line); border-radius: var(--radius-control); }
 
 @media (prefers-reduced-motion: no-preference) {
   .file.fresh { animation: file-in 0.9s ease-out; }
@@ -94,28 +94,28 @@ button.file:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px
 #screenshot-files.thumbs .thumb { aspect-ratio: 16 / 9; height: auto; }
 #shot-empty { align-content: center; gap: 4px; }
 #shot-empty strong { color: var(--text); }
-#shot-empty .hint { font-size: 12px; }
-#preview-count { position: absolute; right: 12px; bottom: 8px; padding: 0 6px; border-radius: 3px; font-size: 12px; color: var(--muted); background: rgb(12 12 12 / 0.75); }
+#shot-empty .hint { font-size: var(--font-body); }
+#preview-count { position: absolute; right: 12px; bottom: 8px; padding: 0 6px; border-radius: var(--radius-chip); font-size: var(--font-body); color: var(--muted); background: rgb(12 12 12 / 0.75); }
 #preview-count:empty { display: none; }
 
 /* The facts of the shown screenshot, over the foot of the picture. */
-.shot-info { position: absolute; left: 12px; bottom: 10px; max-width: calc(100% - 110px); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 2ch; padding: 3px 8px; border-radius: 4px; background: rgb(12 12 12 / 0.78); font-size: 12px; min-width: 0; }
+.shot-info { position: absolute; left: 12px; bottom: 10px; max-width: calc(100% - 110px); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 2ch; padding: 3px 8px; border-radius: var(--radius-control); background: rgb(12 12 12 / 0.78); font-size: var(--font-body); min-width: 0; }
 .shot-info:empty { display: none; }
 .shot-info .fact { display: flex; align-items: baseline; gap: 1ch; min-width: 0; white-space: nowrap; }
-.shot-info .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.shot-info .label { font-size: var(--font-small); color: var(--muted); text-transform: uppercase; }
 .shot-info .hdr { color: var(--amber); }
 .shot-info .url { flex: 1 1 24ch; }
 .shot-info .url .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cyan); }
-.shot-info .label { font-size: 10.5px; }
+.shot-info .label { font-size: var(--font-tiny); }
 #shot-preview > .tools .icon:nth-last-child(2) { margin-left: 8px; }
 
 /* The top bar: the kind of the next capture, and the big capture button in
    the shape of the record button of the other screens. */
-.tr-kind { display: inline-flex; align-items: center; gap: 0.8ch; height: 28px; padding: 0 10px; border-radius: 14px; border: 1.5px solid var(--line); color: var(--purple); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.tr-kind { display: inline-flex; align-items: center; gap: 0.8ch; height: 28px; padding: 0 10px; border-radius: 14px; border: 1.5px solid var(--line); color: var(--purple); font-size: var(--font-strong); font-weight: 700; white-space: nowrap; }
 .tr-kind:hover { border-color: var(--purple); background: rgb(172 122 255 / 0.1); }
 .tr-kind.armed { color: var(--amber); border-color: rgb(244 183 73 / 0.6); }
 .round.big.capture { border-color: var(--purple); color: var(--ground); }
-.round.big.capture .deck-ic { width: 26px; height: 26px; padding: 4px; border-radius: 50%; background: var(--purple); stroke-width: 1.6; transition: width 0.15s, height 0.15s; }
+.round.big.capture .deck-ic { width: 26px; height: 26px; padding: 4px; border-radius: var(--radius-round); background: var(--purple); stroke-width: 1.6; transition: width 0.15s, height 0.15s; }
 .round.big.capture:enabled:hover { background: rgb(172 122 255 / 0.16); border-color: var(--purple); }
 .round.big.capture:enabled:hover .deck-ic { width: 30px; height: 30px; }
 .round.big.capture:disabled { border-color: var(--dim); }
@@ -125,27 +125,27 @@ button.file:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px
 /* The options of the Capture and After pages: an icon, a name with a line
    under it, and a switch, a value or the keys at the right. Each is one button. */
 #capture-menu, #after-menu { display: grid; gap: 2px; align-content: start; }
-.opt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1ch; padding: 10px 4px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.opt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1ch; padding: 10px 4px 4px; font-size: var(--font-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .opt-head:first-child { padding-top: 2px; }
-.opt-hint { font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 11px; color: var(--disabled); }
-.opt { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px 4px 5px; border-radius: 5px; border: 1px solid transparent; }
+.opt-hint { font-weight: 400; letter-spacing: 0; text-transform: none; font-size: var(--font-small); color: var(--disabled); }
+.opt { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px 4px 5px; border-radius: var(--radius-button); border: 1px solid transparent; }
 .opt:enabled:hover { background: var(--hover); border-color: var(--dim); }
 .opt:enabled:active { background: var(--press); }
 .opt:disabled { cursor: default; opacity: 0.5; }
 .opt:focus-visible { outline-offset: -1px; }
-.opt-ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; background: #141922; color: var(--muted); }
+.opt-ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-field); background: var(--surface-6); color: var(--muted); }
 .opt-ic .deck-ic { width: 17px; height: 17px; }
 .opt-text { display: grid; gap: 0; min-width: 0; }
-.opt-name { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.opt-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.opt kbd { font-size: 11px; color: var(--amber); white-space: nowrap; }
-.opt-val { font-size: 12px; font-weight: 700; color: var(--tone, var(--purple)); white-space: nowrap; padding: 1px 7px; border-radius: 3px; background: var(--hover); }
+.opt-name { font-size: var(--font-title); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt-sub { font-size: var(--font-small); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt kbd { font-size: var(--font-small); color: var(--amber); white-space: nowrap; }
+.opt-val { font-size: var(--font-body); font-weight: 700; color: var(--tone, var(--purple)); white-space: nowrap; padding: 1px 7px; border-radius: var(--radius-chip); background: var(--hover); }
 /* The kind that the big button takes, and the switches that are on. */
 .opt.current { background: rgb(172 122 255 / 0.1); border-color: rgb(172 122 255 / 0.4); }
 .opt.current .opt-ic, .opt.on .opt-ic { color: var(--ground); background: var(--purple); }
 .opt.current .opt-name { color: #d9c6ff; }
-.switch { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--dim); flex: none; transition: background-color 0.12s; }
-.switch i { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left 0.12s, background-color 0.12s; }
+.switch { position: relative; width: 28px; height: 16px; border-radius: var(--radius-card); background: var(--dim); flex: none; transition: background-color 0.12s; }
+.switch i { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: var(--radius-round); background: var(--muted); transition: left 0.12s, background-color 0.12s; }
 .opt.on .switch { background: rgb(172 122 255 / 0.45); }
 .opt.on .switch i { left: 14px; background: var(--text); }
 [data-id="shot-delayed"].on .opt-ic, [data-id="shot-auto"].on .opt-ic { background: var(--amber); }
@@ -166,22 +166,29 @@ button.file:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px
    drawn as blocks so it shows colours, never content. */
 .file .kind.speck { width: 16px; height: 16px; place-items: center; }
 .file .kind.speck.shown { opacity: 1; }
-.file .kind.speck img { width: 16px; height: 16px; border-radius: 2px; image-rendering: pixelated; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08); }
+.file .kind.speck img { width: 16px; height: 16px; border-radius: var(--radius-hair); image-rendering: pixelated; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08); }
 
 /* Details in a narrow dock: the name keeps its room; the type column goes. */
 .dock-pane .files.details .file { grid-template-columns: 16px minmax(10ch, 1fr) 12ch 7ch; }
 .dock-pane .files.details .file.head { grid-template-columns: minmax(10ch, 1fr) 12ch 7ch; }
 .dock-pane .files.details .file .type, .dock-pane .files.details .col.type { display: none; }
-.dock-pane .files.details .file .when { font-size: 12px; }
+.dock-pane .files.details .file .when { font-size: var(--font-body); }
 
 /* The media pool: a search field beside the buttons; the profile bar is
    for recording, so it steps aside here. */
-#dock:has(> .dock-pane[data-pane="media"]:not([hidden])) .profile-bar { display: none; }
-#video:not(.editing) #dock:has(> .dock-pane[data-pane="media"]:not([hidden])) > .dock-pane[data-pane="media"] { padding-top: 20px; }
 .media-bar { gap: 6px; }
-.dock-search { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; height: 24px; padding: 0 7px; border-radius: 4px; background: var(--row); color: var(--muted); }
+.dock-search { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; height: 24px; padding: 0 7px; border-radius: var(--radius-control); background: var(--row); color: var(--muted); }
 .dock-search:focus-within { box-shadow: 0 0 0 1px var(--cyan); color: var(--text); }
 .dock-search svg.line { width: 13px; height: 13px; flex: none; }
-.dock-search input { flex: 1; min-width: 0; height: 100%; padding: 0; font: inherit; font-size: 12px; color: var(--text); background: none; border: 0; outline: none; }
+.dock-search input { flex: 1; min-width: 0; height: 100%; padding: 0; font: inherit; font-size: var(--font-body); color: var(--text); background: none; border: 0; outline: none; }
 .dock-search input::-webkit-search-cancel-button { filter: invert(0.6); }
 #video-files .file { min-height: 26px; }
+
+/* Home: no status bar (notifications cover it); Recent files and Global hotkeys sit borderless,
+   titles inline, with one soft line at the left of the hotkeys (the user's call). */
+footer.status { display: none; }
+#home .panel.recent, #home .panel.hotkeys { border: 0; border-radius: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+#home .panel.recent > .title, #home .panel.hotkeys > .title { position: static; padding: 0 2px; background: none; max-width: none; }
+#home .panel.recent > .tools, #home .panel.hotkeys > .tools { top: -4px; right: 0; background: none; }
+#home .panel.recent > .body, #home .panel.hotkeys > .body { padding: 0; }
+#home .panel.hotkeys { border-left: 1px solid var(--surface-13, var(--line)); padding-left: 14px; }

@@ -331,6 +331,7 @@ fn run_video(cli: Cli, _launched_at: Instant) -> Result<()> {
         fit: fit_mode,
         canvas_width,
         canvas_height,
+        screen: None,
         video_bitrate: video_bitrate * 1_000_000,
         audio_bitrate: audio_bitrate * 1_000,
         fps: fps.clamp(1, 60),
@@ -342,6 +343,10 @@ fn run_video(cli: Cli, _launched_at: Instant) -> Result<()> {
         overlay: None,
         patches: None,
         capture_cursor: true,
+        windows: Vec::new(),
+        window_geometry: false,
+        hidden_windows: Vec::new(),
+        scenes: None,
     };
     let worker = thread::Builder::new()
         .name("record-video".to_owned())

@@ -55,7 +55,13 @@ impl CursorShape {
     /// Decodes a DXGI pointer shape buffer. `height` is the height DXGI
     /// reports; a monochrome shape holds two masks in it. Answers `None`
     /// for an unknown kind, a short buffer, or a shape with nothing visible.
-    pub(crate) fn decode(kind: u32, width: u32, height: u32, pitch: u32, data: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(
+        kind: u32,
+        width: u32,
+        height: u32,
+        pitch: u32,
+        data: &[u8],
+    ) -> Option<Self> {
         let (width, height, pitch) = (width as usize, height as usize, pitch as usize);
         if width == 0 || height == 0 || width > 512 || height > 1024 {
             return None;
@@ -73,14 +79,26 @@ impl CursorShape {
                         let rgb = [data[at + 2], data[at + 1], data[at]];
                         let alpha = data[at + 3];
                         if !masked {
-                            CursorPixel { rgb, alpha, invert: false }
+                            CursorPixel {
+                                rgb,
+                                alpha,
+                                invert: false,
+                            }
                         } else if alpha == 0 {
-                            CursorPixel { rgb, alpha: 255, invert: false }
+                            CursorPixel {
+                                rgb,
+                                alpha: 255,
+                                invert: false,
+                            }
                         } else if rgb == [0; 3] {
                             // XOR with black leaves the screen as it is.
                             CursorPixel::CLEAR
                         } else {
-                            CursorPixel { rgb, alpha: 0, invert: true }
+                            CursorPixel {
+                                rgb,
+                                alpha: 0,
+                                invert: true,
+                            }
                         }
                     })
                     .collect()
@@ -94,10 +112,22 @@ impl CursorShape {
                 let shape: Vec<CursorPixel> = (0..rows)
                     .flat_map(|y| (0..width).map(move |x| (y, x)))
                     .map(|(y, x)| match (bit(y, x), bit(y + rows, x)) {
-                        (false, false) => CursorPixel { rgb: [0; 3], alpha: 255, invert: false },
-                        (false, true) => CursorPixel { rgb: [255; 3], alpha: 255, invert: false },
+                        (false, false) => CursorPixel {
+                            rgb: [0; 3],
+                            alpha: 255,
+                            invert: false,
+                        },
+                        (false, true) => CursorPixel {
+                            rgb: [255; 3],
+                            alpha: 255,
+                            invert: false,
+                        },
                         (true, false) => CursorPixel::CLEAR,
-                        (true, true) => CursorPixel { rgb: [255; 3], alpha: 0, invert: true },
+                        (true, true) => CursorPixel {
+                            rgb: [255; 3],
+                            alpha: 0,
+                            invert: true,
+                        },
                     })
                     .collect();
                 return shape.iter().any(|pixel| pixel.shows()).then_some(Self {
@@ -121,7 +151,11 @@ impl CursorShape {
 pub(crate) fn apply_pixel(base: [f32; 3], pixel: CursorPixel) -> [f32; 3] {
     if pixel.invert {
         let xor = |value: f32, mask: u8| f32::from((value.clamp(0.0, 255.0).round() as u8) ^ mask);
-        return [xor(base[0], pixel.rgb[0]), xor(base[1], pixel.rgb[1]), xor(base[2], pixel.rgb[2])];
+        return [
+            xor(base[0], pixel.rgb[0]),
+            xor(base[1], pixel.rgb[1]),
+            xor(base[2], pixel.rgb[2]),
+        ];
     }
     if pixel.alpha == 0 {
         return base;
@@ -247,7 +281,14 @@ mod tests {
         // 2 x 1: opaque red, half-transparent green (BGRA in the buffer).
         let data = bgra(&[[0, 0, 255, 255], [0, 255, 0, 128]]);
         let shape = CursorShape::decode(SHAPE_COLOR, 2, 1, 8, &data).unwrap();
-        assert_eq!(shape.pixels[0], CursorPixel { rgb: [255, 0, 0], alpha: 255, invert: false });
+        assert_eq!(
+            shape.pixels[0],
+            CursorPixel {
+                rgb: [255, 0, 0],
+                alpha: 255,
+                invert: false
+            }
+        );
         let layer = CursorLayer::at(&shape, 0, 0);
         assert_eq!(layer.apply([10.0, 20.0, 30.0], 0, 0), [255.0, 0.0, 0.0]);
         let half = layer.apply([0.0, 0.0, 200.0], 1, 0);
@@ -286,8 +327,14 @@ mod tests {
     #[test]
     fn bad_or_empty_shapes_are_refused() {
         assert!(CursorShape::decode(SHAPE_COLOR, 2, 2, 8, &[0; 10]).is_none());
-        assert!(CursorShape::decode(SHAPE_COLOR, 1, 1, 4, &[9, 9, 9, 0]).is_none(), "nothing visible");
-        assert!(CursorShape::decode(SHAPE_MONOCHROME, 8, 2, 1, &[0xFF, 0x00]).is_none(), "all clear");
+        assert!(
+            CursorShape::decode(SHAPE_COLOR, 1, 1, 4, &[9, 9, 9, 0]).is_none(),
+            "nothing visible"
+        );
+        assert!(
+            CursorShape::decode(SHAPE_MONOCHROME, 8, 2, 1, &[0xFF, 0x00]).is_none(),
+            "all clear"
+        );
         assert!(CursorShape::decode(99, 1, 1, 4, &[0, 0, 0, 255]).is_none());
         assert!(CursorShape::decode(SHAPE_COLOR, 0, 1, 4, &[]).is_none());
     }

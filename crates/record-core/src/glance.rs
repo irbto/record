@@ -168,12 +168,17 @@ pub fn glance(left: i32, top: i32, width: u32, height: u32, max_edge: u32) -> Re
 ///
 /// `memory` must be a memory DC with the glance bitmap selected.
 #[cfg(windows)]
-unsafe fn draw_pointer(memory: windows::Win32::Graphics::Gdi::HDC, left: i32, top: i32, scale: f64) {
+unsafe fn draw_pointer(
+    memory: windows::Win32::Graphics::Gdi::HDC,
+    left: i32,
+    top: i32,
+    scale: f64,
+) {
     use windows::Win32::{
         Graphics::Gdi::DeleteObject,
         UI::WindowsAndMessaging::{
-            CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo, GetSystemMetrics, HICON,
-            ICONINFO, SM_CXCURSOR,
+            CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetIconInfo,
+            GetSystemMetrics, HICON, ICONINFO, SM_CXCURSOR,
         },
     };
     let mut info = CURSORINFO {
@@ -183,7 +188,10 @@ unsafe fn draw_pointer(memory: windows::Win32::Graphics::Gdi::HDC, left: i32, to
     // SAFETY: Each call gets a sized structure that lives on this frame, and
     // the two bitmaps GetIconInfo makes are deleted before the end.
     unsafe {
-        if GetCursorInfo(&raw mut info).is_err() || info.flags != CURSOR_SHOWING || info.hCursor.is_invalid() {
+        if GetCursorInfo(&raw mut info).is_err()
+            || info.flags != CURSOR_SHOWING
+            || info.hCursor.is_invalid()
+        {
             return;
         }
         let icon = HICON(info.hCursor.0);
@@ -229,9 +237,15 @@ mod tests {
     fn the_pointer_lands_at_its_hot_spot_in_the_scaled_area() {
         // A 32 px pointer with its hot spot at (4, 2), at (1000, 500) in an
         // area at (0, 0) scaled by a half: its corner lands at (498, 249).
-        assert_eq!(pointer_place((1_000, 500), (4, 2), (0, 0), 0.5, 32), (498, 249, 16));
+        assert_eq!(
+            pointer_place((1_000, 500), (4, 2), (0, 0), 0.5, 32),
+            (498, 249, 16)
+        );
         // A monitor left of the primary one has a negative left edge.
-        assert_eq!(pointer_place((-1_000, 100), (0, 0), (-1_920, 0), 1.0, 32), (920, 100, 32));
+        assert_eq!(
+            pointer_place((-1_000, 100), (0, 0), (-1_920, 0), 1.0, 32),
+            (920, 100, 32)
+        );
         // The size never shrinks to nothing.
         assert_eq!(pointer_place((0, 0), (0, 0), (0, 0), 0.01, 32).2, 1);
     }
