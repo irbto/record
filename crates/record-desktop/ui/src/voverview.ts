@@ -19,7 +19,9 @@ const glow = { left: 0, right: 0, body: 0 };
 const target = { left: 0, right: 0, body: 0 };
 let easing = 0;
 
-const MIN_PX = 14;
+const MIN_PX = 48;
+// The edge handles: this many px at each end of the box; the rest grabs to pan.
+const EDGE = 7;
 
 function fit(): [CanvasRenderingContext2D, number, number] {
   const ratio = window.devicePixelRatio || 1;
@@ -121,9 +123,8 @@ function setTarget(zone: "left" | "right" | "body" | null): void {
 
 function zoneAt(x: number): "left" | "right" | "body" | null {
   const box = windowBox(canvas.clientWidth);
-  const nearLeft = Math.abs(x - (box.x + 3)) <= 6;
-  const nearRight = Math.abs(x - (box.x + box.w - 3)) <= 6;
-  if (nearLeft && nearRight) return x < box.x + box.w / 2 ? "left" : "right";
+  const nearLeft = x >= box.x - 3 && x <= box.x + EDGE;
+  const nearRight = x >= box.x + box.w - EDGE && x <= box.x + box.w + 3;
   if (nearLeft) return "left";
   if (nearRight) return "right";
   return x >= box.x && x <= box.x + box.w ? "body" : null;
@@ -143,9 +144,7 @@ function framesAt(x: number): number {
 
 function apply(x: number): void {
   if (!held) return;
-  const all = total();
-  const width = canvas.clientWidth;
-  const least = Math.max(ed.view.width / MAX_SCALE, (MIN_PX / width) * all);
+  const least = ed.view.width / MAX_SCALE;
   if (held.zone === "body") ed.view.first = Math.max(0, framesAt(x - held.grab));
   else if (held.zone === "left") {
     const first = Math.max(0, Math.min(held.right - least, framesAt(x)));

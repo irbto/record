@@ -422,8 +422,8 @@ fn record_video_inner(
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(config.fps.max(1)));
     let duration_frames = config
         .duration
-        .map(|duration| u64::from(config.fps.max(1)) * duration.as_secs())
-        .filter(|frames| *frames > 0);
+        .filter(|duration| !duration.is_zero())
+        .map(|duration| frames_for(duration, config.fps));
     let mut recording_ready_ms: Option<f64> = None;
     let mut next_frame_time = Instant::now();
     let mut next_preview_time = Instant::now();
@@ -850,5 +850,35 @@ mod tests {
             interval.as_secs_f64()
         );
         assert_eq!(RecordedTime::new().value(), Duration::ZERO);
+    }
+}
+
+/// Frames for a recording length at a rate: rounded up, at least one, so a
+/// length under a second still stops (whole seconds once turned 0.1 s into
+/// no limit at all).
+fn frames_for(duration: Duration, fps: u32) -> u64 {
+    let frames = (duration.as_secs_f64() * f64::from(fps.max(1))).ceil();
+    if frames.is_finite() && frames >= 1.0 {
+        frames.min(u64::MAX as f64) as u64
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+mod frames_for_tests {
+    use super::frames_for;
+    use std::time::Duration;
+
+    #[test]
+    fn a_length_under_a_second_still_has_frames() {
+        assert_eq!(frames_for(Duration::from_millis(100), 60), 6);
+        assert_eq!(frames_for(Duration::from_millis(1), 60), 1);
+    }
+
+    #[test]
+    fn fractional_seconds_are_kept() {
+        assert_eq!(frames_for(Duration::from_millis(1500), 30), 45);
+        assert_eq!(frames_for(Duration::from_secs(3), 60), 180);
     }
 }
